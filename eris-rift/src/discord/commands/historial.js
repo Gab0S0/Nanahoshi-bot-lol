@@ -1,6 +1,12 @@
 import { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { REGION_CHOICES } from '../../shared/config/regions.js';
-import { EMBED_COLORS, QUEUE_IDS } from '../../shared/config/constants.js';
+import { EMBED_COLORS } from '../../shared/config/constants.js';
+import { HistoryService } from '../../core/services/HistoryService.js';
+import { PlayerNotFoundError, RateLimitError } from '../../shared/errors/index.js';
+import { logger } from '../../shared/logger.js';
+
+// Instancia del servicio
+const historyService = new HistoryService();
 
 export const data = new SlashCommandBuilder()
   .setName('historial')
@@ -46,61 +52,143 @@ export async function execute(interaction) {
 
   const [gameName, tagLine] = invocador.split('#');
 
-  // ═══════════════════════════════════════════════════════════
-  // MOCK DATA - Será reemplazado con datos reales de Riot API
-  // ═══════════════════════════════════════════════════════════
-  const mockMatches = [
-    { champion: 'Yasuo', win: true, kills: 12, deaths: 4, assists: 8, cs: 245, duration: 32, queue: 420, timeAgo: '2h' },
-    { champion: 'Lee Sin', win: false, kills: 5, deaths: 7, assists: 12, cs: 156, duration: 28, queue: 420, timeAgo: '4h' },
-    { champion: 'Thresh', win: true, kills: 1, deaths: 3, assists: 24, cs: 32, duration: 35, queue: 440, timeAgo: '6h' },
-    { champion: 'Zed', win: true, kills: 15, deaths: 2, assists: 6, cs: 287, duration: 25, queue: 420, timeAgo: '1d' },
-    { champion: 'Jinx', win: false, kills: 8, deaths: 9, assists: 5, cs: 312, duration: 41, queue: 420, timeAgo: '1d' },
-  ].slice(0, cantidad);
+  try {
+    // Obtener historial real de Riot API
+    const history = await historyService.getHistory(gameName, tagLine, region, cantidad);
 
-  // Construir embed
+    if (history.matches.length === 0) {
+      const noMatchesEmbed = new EmbedBuilder()
+        .setTitle(`📜 Historial de ${history.gameName}`)
+        .setDescription('No se encontraron partidas recientes.')
+        .setColor(EMBED_COLORS.WARNING);
+      
+      return interaction.editReply({ embeds: [noMatchesEmbed] });
+    }
+
+    // Construir embed con datos reales
+    const embed = buildHistoryEmbed(history, cantidad);
+
+    // Botones de navegación
+    const row = new ActionRowBuilder()
+      .addComponents(
+        new ButtonBuilder()
+          .setCustomId(`history_prev_${gameName}_${tagLine}_0`)
+          .setLabel('◀ Anterior')
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(true),
+        new ButtonBuilder()
+          .setCustomId(`history_next_${gameName}_${tagLine}_1`)
+          .setLabel('Siguiente ▶')
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(history.matches.length < cantidad),
+        new ButtonBuilder()
+          .setCustomId(`perfil_${gameName}_${tagLine}_${region}`)
+          .setLabel('Ver Perfil')
+          .setStyle(ButtonStyle.Primary)
+          .setEmoji('👤')
+      );
+
+    await interaction.editReply({ embeds: [embed], components: [row] });
+
+  } catch (error) {
+    logger.error('Error en /historial:', error);
+    
+    const errorEmbed = buildErrorEmbed(error, gameName, tagLine, region);
+    await interaction.editReply({ embeds: [errorEmbed] });
+  }
+}
+
+/**
+ * Construir embed de historial
+ */
+function buildHistoryEmbed(history, cantidad) {
+  // Calcular estadísticas generales
+  const wins = history.matches.filter(m => m.win).length;
+  const losses = history.matches.length - wins;
+  const avgKDA = (history.matches.reduce((sum, m) => sum + parseFloat(m.kda), 0) / history.matches.length).toFixed(2);
+
   const embed = new EmbedBuilder()
-    .setTitle(`📜 Historial de ${gameName}`)
-    .setDescription(`Mostrando últimas **${cantidad}** partidas`)
-    .setColor(EMBED_COLORS.ERIS)
+    .setTitle(`📜 Historial de ${history.gameName}#${history.tagLine}`)
+    .setDescription([
+      `Últimas **${history.matches.length}** partidas`,
+      `📊 **${wins}W ${losses}L** | KDA promedio: **${avgKDA}**`
+    ].join('\n'))
+    .setColor(wins >= losses ? EMBED_COLORS.SUCCESS : EMBED_COLORS.ERROR)
     .setTimestamp();
 
-  // Agregar cada partida como field
-  mockMatches.forEach((match, index) => {
-    const result = match.win ? '🟢 Victoria' : '🔴 Derrota';
-    const kda = ((match.kills + match.assists) / Math.max(match.deaths, 1)).toFixed(2);
-    const csPerMin = (match.cs / match.duration).toFixed(1);
-    const queueName = QUEUE_IDS[match.queue] || 'Normal';
-
+  // Agregar cada partida
+  history.matches.forEach((match, index) => {
+    const resultEmoji = match.win ? '🟢' : '🔴';
+    const resultText = match.win ? 'Victoria' : 'Derrota';
+    
+    // Posición/rol si está disponible
+    const positionEmoji = getPositionEmoji(match.teamPosition);
+    
     embed.addFields({
-      name: `${index + 1}. ${match.champion} - ${result}`,
+      name: `${index + 1}. ${match.championName} ${positionEmoji} - ${resultEmoji} ${resultText}`,
       value: [
-        `**${match.kills}/${match.deaths}/${match.assists}** (${kda} KDA)`,
-        `${match.cs} CS (${csPerMin}/min) | ${match.duration}min`,
-        `${queueName} | hace ${match.timeAgo}`
+        `**${match.kills}/${match.deaths}/${match.assists}** (${match.kda} KDA)`,
+        `${match.cs} CS (${match.csPerMin}/min) | 👁️ ${match.visionScore}`,
+        `${match.queueName} | ${match.duration}min | ${match.timeAgo}`
       ].join('\n'),
       inline: false
     });
   });
 
-  embed.setFooter({ text: `🔧 MOCK DATA | Región: ${region} | Página 1` });
+  embed.setFooter({ 
+    text: `Región: ${history.region} | Parche ${history.version}` 
+  });
 
-  // Botones de navegación
-  const row = new ActionRowBuilder()
-    .addComponents(
-      new ButtonBuilder()
-        .setCustomId(`history_prev_${gameName}_${tagLine}_0`)
-        .setLabel('◀ Anterior')
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(true),
-      new ButtonBuilder()
-        .setCustomId(`history_next_${gameName}_${tagLine}_1`)
-        .setLabel('Siguiente ▶')
-        .setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder()
-        .setCustomId(`match_detail_mock123`)
-        .setLabel('Ver Partida 1')
-        .setStyle(ButtonStyle.Primary)
-    );
+  return embed;
+}
 
-  await interaction.editReply({ embeds: [embed], components: [row] });
+/**
+ * Obtener emoji de posición
+ */
+function getPositionEmoji(position) {
+  const emojis = {
+    'TOP': '🛡️',
+    'JUNGLE': '🌲',
+    'MIDDLE': '⚔️',
+    'MID': '⚔️',
+    'BOTTOM': '🏹',
+    'ADC': '🏹',
+    'UTILITY': '💚',
+    'SUPPORT': '💚'
+  };
+  return emojis[position?.toUpperCase()] || '';
+}
+
+/**
+ * Construir embed de error
+ */
+function buildErrorEmbed(error, gameName, tagLine, region) {
+  if (error instanceof PlayerNotFoundError) {
+    return new EmbedBuilder()
+      .setTitle('🔍 Jugador no encontrado')
+      .setDescription(`No encontré a **${gameName}#${tagLine}** en **${region}**.`)
+      .setColor(EMBED_COLORS.WARNING)
+      .addFields({
+        name: '💡 Sugerencias',
+        value: [
+          '• Verificá que el nombre esté bien escrito',
+          '• El formato correcto es: `Nombre#TAG`',
+          '• Asegurate de usar la región correcta'
+        ].join('\n')
+      });
+  }
+
+  if (error instanceof RateLimitError) {
+    return new EmbedBuilder()
+      .setTitle('⏳ Demasiadas solicitudes')
+      .setDescription('Estoy procesando muchas solicitudes. Intentá de nuevo en unos segundos.')
+      .setColor(EMBED_COLORS.WARNING);
+  }
+
+  // Error genérico
+  return new EmbedBuilder()
+    .setTitle('❌ Error')
+    .setDescription('Ocurrió un error al obtener el historial. Intentá de nuevo.')
+    .setColor(EMBED_COLORS.ERROR)
+    .setFooter({ text: error.message || 'Error desconocido' });
 }

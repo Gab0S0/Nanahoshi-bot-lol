@@ -30,11 +30,11 @@ src/
 ### MVP - 5 Comandos
 | Comando | Descripción | Estado |
 |---------|-------------|--------|
-| `/perfil` | Perfil completo de jugador | ✅ Mock |
-| `/historial` | Últimas partidas | ✅ Mock |
-| `/matchup` | Análisis de enfrentamiento | ✅ Mock |
-| `/cooldown` | Cooldowns de habilidades | ✅ Mock |
-| `/build` | Build recomendada | ✅ Mock |
+| `/perfil` | Perfil completo de jugador | ✅ **RIOT API REAL** |
+| `/historial` | Últimas partidas | ✅ **RIOT API REAL** |
+| `/matchup` | Análisis de enfrentamiento | ⏳ Mock |
+| `/cooldown` | Cooldowns de habilidades | ⏳ Mock |
+| `/build` | Build recomendada | ⏳ Mock |
 
 ### Fase 2 (Backlog)
 | Comando | Prioridad |
@@ -64,20 +64,40 @@ src/
 - [x] i18n preparado (español)
 - [x] Documentación de setup
 
+### 2026-01-XX - Fase 2: Integración Riot API (/perfil, /historial)
+
+**Completado:**
+- [x] ProfileService - Servicio de dominio para perfiles
+- [x] HistoryService - Servicio de dominio para historial
+- [x] Integración real con Riot API:
+  - [x] account-v1 (Riot ID → PUUID)
+  - [x] summoner-v4 (nivel, icono)
+  - [x] league-v4 (rango, LP, winrate)
+  - [x] champion-mastery-v4 (campeones favoritos)
+  - [x] match-v5 (historial de partidas)
+- [x] Caché con TTLs según arquitectura:
+  - [x] PUUID: 24h
+  - [x] Summoner: 1h
+  - [x] Ranks: 10min
+  - [x] Match list: 5min
+  - [x] Match details: 7 días (inmutable)
+- [x] Manejo de errores (PlayerNotFound, RateLimit)
+- [x] Respuestas en español
+- [x] Documentación de Riot API
+
 **Archivos principales:**
-- `src/discord/bot/index.js` - Entry point
-- `src/discord/commands/*.js` - 5 comandos
-- `src/integrations/riot/*.js` - Adapters Riot API
-- `src/integrations/cache/*.js` - Cache Redis/Memory
-- `src/shared/config/index.js` - Configuración
-- `docs/SETUP.md` - Guía de instalación
+- `src/core/services/ProfileService.js` - Lógica de perfil
+- `src/core/services/HistoryService.js` - Lógica de historial
+- `src/discord/commands/perfil.js` - Comando actualizado
+- `src/discord/commands/historial.js` - Comando actualizado
+- `docs/RIOT_API.md` - Guía de integración
 
 ## Backlog Priorizado
 
-### P0 - Crítico (Próxima iteración)
-- [ ] Integrar Riot API real en `/perfil`
-- [ ] Integrar Riot API real en `/historial`
-- [ ] Cachear respuestas en Redis/Memory
+### P0 - Crítico (Completado)
+- [x] Integrar Riot API real en `/perfil`
+- [x] Integrar Riot API real en `/historial`
+- [x] Cachear respuestas en Redis/Memory
 
 ### P1 - Alta prioridad
 - [ ] Integrar Data Dragon en `/matchup`
