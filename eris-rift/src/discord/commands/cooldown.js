@@ -1,5 +1,9 @@
 import { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { EMBED_COLORS } from '../../shared/config/constants.js';
+import { CooldownService } from '../../core/services/CooldownService.js';
+import { logger } from '../../shared/logger.js';
+
+const cooldownService = new CooldownService();
 
 export const data = new SlashCommandBuilder()
   .setName('cooldown')
@@ -32,70 +36,93 @@ export async function execute(interaction) {
   const campeon = interaction.options.getString('campeon');
   const cdr = interaction.options.getInteger('cdr') || 0;
 
-  // ═══════════════════════════════════════════════════════════
-  // MOCK DATA - Será reemplazado con datos de Data Dragon
-  // ═══════════════════════════════════════════════════════════
-  const mockCooldowns = {
-    name: campeon,
-    spells: [
-      { key: 'Q', name: 'Steel Tempest', cooldown: [5, 4.5, 4, 3.5, 3] },
-      { key: 'W', name: 'Wind Wall', cooldown: [30, 27, 24, 21, 18] },
-      { key: 'E', name: 'Sweeping Blade', cooldown: [0.5, 0.4, 0.3, 0.2, 0.1] },
-      { key: 'R', name: 'Last Breath', cooldown: [80, 55, 30] }
-    ]
-  };
+  try {
+    const data = await cooldownService.getChampionCooldowns(campeon);
+    const embed = buildCooldownEmbed(data, cdr);
+    const row = buildCDRButtons(data.key, cdr);
 
-  // Aplicar CDR
-  const applyCDR = (cd) => (cd * (1 - cdr / 100)).toFixed(1);
+    await interaction.editReply({ embeds: [embed], components: [row] });
 
+  } catch (error) {
+    logger.error('Error en /cooldown:', error);
+
+    const errorEmbed = new EmbedBuilder()
+      .setTitle('❌ Error')
+      .setDescription(error.message || 'No se pudieron obtener los cooldowns.')
+      .setColor(EMBED_COLORS.ERROR)
+      .addFields({
+        name: '💡 Sugerencia',
+        value: 'Verificá que el nombre del campeón esté correcto.'
+      });
+
+    await interaction.editReply({ embeds: [errorEmbed] });
+  }
+}
+
+function buildCooldownEmbed(data, cdr) {
   const embed = new EmbedBuilder()
-    .setTitle(`⏱️ Cooldowns de ${mockCooldowns.name}`)
-    .setDescription(`CDR aplicado: **${cdr}%**`)
+    .setTitle(`⏱️ Cooldowns de ${data.name}`)
+    .setDescription(`*${data.title}*\n\nCDR aplicado: **${cdr}%**`)
     .setColor(EMBED_COLORS.INFO)
-    .setThumbnail(`https://ddragon.leagueoflegends.com/cdn/14.1.1/img/champion/${campeon}.png`)
+    .setThumbnail(`https://ddragon.leagueoflegends.com/cdn/${data.version}/img/champion/${data.key}.png`)
     .setTimestamp();
 
-  // Agregar cada habilidad
-  mockCooldowns.spells.forEach(spell => {
-    const isUlt = spell.key === 'R';
-    const levels = isUlt ? [6, 11, 16] : [1, 2, 3, 4, 5];
-    
-    const baseCDs = spell.cooldown.map(cd => `${cd}s`).join('/');
-    const reducedCDs = spell.cooldown.map(cd => `${applyCDR(cd)}s`).join('/');
+  // Pasiva
+  if (data.passive) {
+    embed.addFields({
+      name: `🔮 Pasiva: ${data.passive.name}`,
+      value: data.passive.description || 'Sin descripción',
+      inline: false
+    });
+  }
+
+  // Habilidades Q, W, E, R
+  data.spells.forEach(spell => {
+    // Calcular cooldowns con CDR
+    let cdDisplay = spell.cooldownDisplay;
+    if (cdr > 0 && spell.cooldown.length > 0) {
+      const reducedCDs = spell.cooldown.map(cd => 
+        (cd * (1 - cdr / 100)).toFixed(1)
+      );
+      // Si todos iguales, mostrar uno
+      if (reducedCDs.every(cd => cd === reducedCDs[0])) {
+        cdDisplay = `~~${spell.cooldownDisplay}~~ → **${reducedCDs[0]}s**`;
+      } else {
+        cdDisplay = `~~${spell.cooldownDisplay}~~ → **${reducedCDs.join('/')}s**`;
+      }
+    } else {
+      cdDisplay = `**${spell.cooldownDisplay}**`;
+    }
+
+    // Determinar emoji por tecla
+    const keyEmoji = { Q: '🔵', W: '🟢', E: '🟡', R: '🔴' };
 
     embed.addFields({
-      name: `${spell.key} - ${spell.name}`,
+      name: `${keyEmoji[spell.key]} ${spell.key} - ${spell.name}`,
       value: [
-        `**Base:** ${baseCDs}`,
-        cdr > 0 ? `**Con ${cdr}% CDR:** ${reducedCDs}` : '',
-        isUlt ? `*(Niveles ${levels.join(', ')})*` : ''
-      ].filter(Boolean).join('\n'),
+        `⏱️ CD: ${cdDisplay}`,
+        `💧 Costo: ${spell.costDisplay}`,
+        `📝 ${spell.description.substring(0, 100)}...`
+      ].join('\n'),
       inline: true
     });
   });
 
-  embed.setFooter({ text: `🔧 MOCK DATA | Parche 14.1` });
+  embed.setFooter({ text: `Datos de Data Dragon | Parche ${data.version}` });
 
-  // Botones para cambiar CDR
-  const row = new ActionRowBuilder()
+  return embed;
+}
+
+function buildCDRButtons(champKey, currentCDR) {
+  const cdrValues = [0, 20, 40, 45];
+  
+  return new ActionRowBuilder()
     .addComponents(
-      new ButtonBuilder()
-        .setCustomId(`cooldown_${campeon}_0`)
-        .setLabel('0%')
-        .setStyle(cdr === 0 ? ButtonStyle.Primary : ButtonStyle.Secondary),
-      new ButtonBuilder()
-        .setCustomId(`cooldown_${campeon}_20`)
-        .setLabel('20%')
-        .setStyle(cdr === 20 ? ButtonStyle.Primary : ButtonStyle.Secondary),
-      new ButtonBuilder()
-        .setCustomId(`cooldown_${campeon}_40`)
-        .setLabel('40%')
-        .setStyle(cdr === 40 ? ButtonStyle.Primary : ButtonStyle.Secondary),
-      new ButtonBuilder()
-        .setCustomId(`cooldown_${campeon}_45`)
-        .setLabel('45%')
-        .setStyle(cdr === 45 ? ButtonStyle.Primary : ButtonStyle.Secondary)
+      ...cdrValues.map(cdr => 
+        new ButtonBuilder()
+          .setCustomId(`cd_${champKey}_${cdr}`)
+          .setLabel(`${cdr}%`)
+          .setStyle(currentCDR === cdr ? ButtonStyle.Primary : ButtonStyle.Secondary)
+      )
     );
-
-  await interaction.editReply({ embeds: [embed], components: [row] });
 }
