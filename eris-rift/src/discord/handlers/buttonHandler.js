@@ -4,6 +4,7 @@ import { ProfileService } from '../../core/services/ProfileService.js';
 import { HistoryService } from '../../core/services/HistoryService.js';
 import { CooldownService } from '../../core/services/CooldownService.js';
 import { BuildService } from '../../core/services/BuildService.js';
+import { createBuildEmbed, createRoleButtons } from '../commands/build.js';
 import { EMBED_COLORS, TIERS, ROLES } from '../../shared/config/constants.js';
 
 const profileService = new ProfileService();
@@ -168,22 +169,16 @@ async function handleCooldownWithCDR(interaction, parts) {
 async function handleBuild(interaction, parts) {
   await interaction.deferReply();
   
-  // Formatos posibles:
-  // build_ChampKey_ROLE
-  // build_ChampKey_vs_EnemyKey
-  
   const hasVs = parts.includes('vs');
   
   let champKey, role, vsChamp;
   
   if (hasVs) {
-    // build_Yasuo_vs_Zed
     const vsIndex = parts.indexOf('vs');
     champKey = parts.slice(1, vsIndex).join('_');
     vsChamp = parts.slice(vsIndex + 1).join('_');
     role = null;
   } else {
-    // build_Yasuo_MID
     const lastPart = parts[parts.length - 1];
     const roles = ['TOP', 'JUNGLE', 'MID', 'ADC', 'SUPPORT'];
     
@@ -197,12 +192,12 @@ async function handleBuild(interaction, parts) {
   }
 
   if (!champKey) {
-    return interaction.editReply({ content: '❌ Campeón no especificado.', ephemeral: true });
+    return interaction.editReply({ content: 'Campeón no especificado.', ephemeral: true });
   }
 
   const build = await buildService.getBuild(champKey, role, vsChamp);
-  const embed = buildBuildEmbed(build);
-  const row = buildRoleButtons(build.champion.key, build.champion.role);
+  const embed = createBuildEmbed(build);
+  const row = createRoleButtons(build.champion.key, build.champion.role);
 
   await interaction.editReply({ embeds: [embed], components: [row] });
 }
@@ -323,60 +318,6 @@ function buildCooldownEmbed(data, cdr) {
   return embed;
 }
 
-function buildBuildEmbed(build) {
-  const roleInfo = ROLES[build.champion.role] || { name: build.champion.role, emoji: '⚔️' };
-  const color = build.champion.damageType === 'AP' ? 0x9B59B6 : 0xE74C3C;
-
-  let description = `*${build.champion.title}*\n📊 **${build.champion.damageType}** | ${build.champion.tags.join(', ')}`;
-  if (build.vsChampion) {
-    description += `\n⚔️ Build adaptada contra **${build.vsChampion}**`;
-  }
-
-  const embed = new EmbedBuilder()
-    .setTitle(`🛠️ Build para ${build.champion.name} (${roleInfo.emoji} ${roleInfo.name})`)
-    .setDescription(description)
-    .setColor(color)
-    .setThumbnail(`https://ddragon.leagueoflegends.com/cdn/${build.version}/img/champion/${build.champion.key}.png`)
-    .setTimestamp();
-
-  embed.addFields(
-    {
-      name: '🗡️ Item Principal',
-      value: build.mythic?.name ? `**${build.mythic.name}**\n${build.mythic.gold?.toLocaleString() || 0}g` : 'N/A',
-      inline: true
-    },
-    {
-      name: '👟 Botas',
-      value: build.boots?.name ? `**${build.boots.name}**\n${build.boots.gold?.toLocaleString() || 0}g` : 'N/A',
-      inline: true
-    },
-    { name: '\u200B', value: '\u200B', inline: true }
-  );
-
-  const coreText = build.core.filter(item => item?.name)
-    .map((item, i) => `${i + 1}. **${item.name}** (${item.gold?.toLocaleString() || 0}g)`)
-    .join('\n') || 'N/A';
-  embed.addFields({ name: '⚔️ Core Items', value: coreText, inline: false });
-
-  const sitText = [
-    `vs AP: **${build.situational.vsAP?.name || 'N/A'}**`,
-    `vs AD: **${build.situational.vsAD?.name || 'N/A'}**`,
-    `vs Tanks: **${build.situational.vsTank?.name || 'N/A'}**`,
-    `vs Sustain: **${build.situational.vsSustain?.name || 'N/A'}**`
-  ].join('\n');
-  embed.addFields({ name: '🛡️ Items Situacionales', value: sitText, inline: false });
-
-  embed.addFields(
-    { name: '📜 Runas', value: `**${build.runes.primary}** (${build.runes.tree})`, inline: true },
-    { name: '💰 Gold Total', value: `**${build.totalGold.toLocaleString()}g**`, inline: true }
-  );
-
-  embed.addFields({ name: '🎮 Estilo de Juego', value: build.playstyle, inline: false });
-  embed.setFooter({ text: `Data Dragon | Parche ${build.version}` });
-
-  return embed;
-}
-
 // ═══════════════════════════════════════════════════════════════════
 // BUTTON BUILDERS
 // ═══════════════════════════════════════════════════════════════════
@@ -426,22 +367,6 @@ function buildCDRButtons(champKey, currentCDR) {
           .setCustomId(`cd_${champKey}_${cdr}`)
           .setLabel(`${cdr}%`)
           .setStyle(currentCDR === cdr ? ButtonStyle.Primary : ButtonStyle.Secondary)
-      )
-    );
-}
-
-function buildRoleButtons(champKey, currentRole) {
-  const roles = ['TOP', 'JUNGLE', 'MID', 'ADC', 'SUPPORT'];
-  const emojis = { TOP: '🛡️', JUNGLE: '🌲', MID: '⚔️', ADC: '🏹', SUPPORT: '💚' };
-  
-  return new ActionRowBuilder()
-    .addComponents(
-      ...roles.map(role => 
-        new ButtonBuilder()
-          .setCustomId(`build_${champKey}_${role}`)
-          .setLabel(role)
-          .setEmoji(emojis[role])
-          .setStyle(currentRole === role ? ButtonStyle.Primary : ButtonStyle.Secondary)
       )
     );
 }

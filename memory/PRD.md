@@ -32,9 +32,9 @@ src/
 |---------|-------------|--------|
 | `/perfil` | Perfil completo de jugador | ✅ **RIOT API REAL** |
 | `/historial` | Últimas partidas | ✅ **RIOT API REAL** |
-| `/matchup` | Análisis de enfrentamiento | ⏳ Mock |
-| `/cooldown` | Cooldowns de habilidades | ⏳ Mock |
-| `/build` | Build recomendada | ⏳ Mock |
+| `/matchup` | Análisis de enfrentamiento | ✅ **DATA DRAGON** |
+| `/cooldown` | Cooldowns de habilidades | ✅ **DATA DRAGON** |
+| `/build` | Build recomendada | ✅ **CURADA + DATA DRAGON** |
 
 ### Fase 2 (Backlog)
 | Comando | Prioridad |
@@ -92,6 +92,26 @@ src/
 - `src/discord/commands/historial.js` - Comando actualizado
 - `docs/RIOT_API.md` - Guía de integración
 
+### 2026-02-XX - Fase 3: /matchup, /cooldown, /build con Data Dragon
+
+**Completado:**
+- [x] MatchupService integrado con Data Dragon (stats comparativos)
+- [x] CooldownService integrado con Data Dragon (CDs reales por nivel + CDR)
+- [x] BuildService reescrito con builds curadas (`builds.js`)
+- [x] 27 campeones con builds curadas + arquetipos de fallback
+- [x] Resolución de items contra Data Dragon: nombre localizado, gold, icono
+- [x] Embed limpio: Core / Botas / Situacionales (vs Tanque, vs Burst) / Runas / Playstyle
+- [x] Botones de rol funcionales para cambiar build
+- [x] Eliminada lógica genérica vieja del BuildService
+- [x] Deduplicación: buttonHandler importa embed/buttons desde build.js
+- [x] 100% de ITEM_IDS verificados contra Data Dragon v16.6.1
+
+**Archivos principales:**
+- `src/core/data/builds.js` - Builds curadas (27 campeones + 8 arquetipos + ITEM_IDS)
+- `src/core/services/BuildService.js` - Resolución curada → Data Dragon
+- `src/discord/commands/build.js` - Embed + exportaciones compartidas
+- `src/discord/handlers/buttonHandler.js` - Usa imports de build.js
+
 ## Backlog Priorizado
 
 ### P0 - Crítico (Completado)
@@ -100,14 +120,15 @@ src/
 - [x] Cachear respuestas en Redis/Memory
 
 ### P1 - Alta prioridad
-- [ ] Integrar Data Dragon en `/matchup`
-- [ ] Integrar Data Dragon en `/cooldown`
-- [ ] Integrar Data Dragon en `/build`
+- [x] Integrar Data Dragon en `/matchup`
+- [x] Integrar Data Dragon en `/cooldown`
+- [x] Integrar Data Dragon en `/build` (builds curadas + resolución DD)
 - [ ] Implementar autocompletado con campeones reales
+- [ ] MongoDB: persistir preferencias/perfiles de usuarios
+- [ ] Redis: caché real para Riot API y Data Dragon
 
 ### P2 - Media prioridad
 - [ ] Comando `/analizar` (coach básico)
-- [ ] Botones interactivos funcionales
 - [ ] Paginación de historial
 - [ ] Soporte multi-región
 
@@ -129,7 +150,7 @@ REDIS_URL=          # Opcional
 
 ## Próximos Pasos
 
-1. Usuario provee DISCORD_TOKEN y DISCORD_CLIENT_ID
-2. Registrar comandos con `yarn deploy:guild`
-3. Probar bot con comandos mock
-4. Continuar con integración real de Riot API
+1. Probar `/build` con Ahri, Camille, Mordekaiser y Jinx en Discord
+2. Conectar MongoDB para persistencia de perfiles
+3. Conectar Redis real para caché de API calls
+4. Implementar comando `/analizar` (coach)

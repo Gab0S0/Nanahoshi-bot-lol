@@ -21,11 +21,11 @@ export const data = new SlashCommandBuilder()
       .setDescription('Rol para la build')
       .setRequired(false)
       .addChoices(
-        { name: '🛡️ Top', value: 'TOP' },
-        { name: '🌲 Jungla', value: 'JUNGLE' },
-        { name: '⚔️ Mid', value: 'MID' },
-        { name: '🏹 ADC', value: 'ADC' },
-        { name: '💚 Support', value: 'SUPPORT' }
+        { name: 'Top', value: 'TOP' },
+        { name: 'Jungla', value: 'JUNGLE' },
+        { name: 'Mid', value: 'MID' },
+        { name: 'ADC', value: 'ADC' },
+        { name: 'Support', value: 'SUPPORT' }
       )
   )
   .addStringOption(option =>
@@ -45,8 +45,8 @@ export async function execute(interaction) {
 
   try {
     const build = await buildService.getBuild(campeon, rol, vs);
-    const embed = buildBuildEmbed(build);
-    const row = buildRoleButtons(build.champion.key, build.champion.role);
+    const embed = createBuildEmbed(build);
+    const row = createRoleButtons(build.champion.key, build.champion.role);
 
     await interaction.editReply({ embeds: [embed], components: [row] });
 
@@ -54,119 +54,124 @@ export async function execute(interaction) {
     logger.error('Error en /build:', error);
 
     const errorEmbed = new EmbedBuilder()
-      .setTitle('❌ Error')
+      .setTitle('Error')
       .setDescription(error.message || 'No se pudo generar la build.')
       .setColor(EMBED_COLORS.ERROR)
       .addFields({
-        name: '💡 Sugerencia',
-        value: 'Verificá que el nombre del campeón esté correcto.'
+        name: 'Sugerencia',
+        value: 'Verifica que el nombre del campeón esté correcto.'
       });
 
     await interaction.editReply({ embeds: [errorEmbed] });
   }
 }
 
-function buildBuildEmbed(build) {
-  const roleInfo = ROLES[build.champion.role] || { name: build.champion.role, emoji: '⚔️' };
-  
-  // Color según tipo de daño
-  const color = build.champion.damageType === 'AP' ? 0x9B59B6 : 0xE74C3C;
+// ═══════════════════════════════════════════════════════════════
+// Embed Builder - Exportado para uso en buttonHandler
+// ═══════════════════════════════════════════════════════════════
 
-  // Descripción con contexto
-  let description = `*${build.champion.title}*\n`;
-  description += `📊 **${build.champion.damageType}** | ${build.champion.tags.join(', ')}`;
-  
+export function createBuildEmbed(build) {
+  const roleInfo = ROLES[build.champion.role] || { name: build.champion.role, emoji: '>' };
+  const color = build.champion.damageType === 'AP' ? 0x9B59B6 : 0xE74C3C;
+  const sourceTag = build.source === 'curated' ? 'Build curada' : 'Build arquetipo';
+
+  let desc = `*${build.champion.title}*\n`;
+  desc += `**${build.champion.damageType}** | ${build.champion.tags.join(', ')}\n`;
+  desc += `${sourceTag}`;
   if (build.vsChampion) {
-    description += `\n⚔️ Build adaptada contra **${build.vsChampion}**`;
+    desc += ` | Adaptada vs **${build.vsChampion}**`;
   }
 
   const embed = new EmbedBuilder()
-    .setTitle(`🛠️ Build para ${build.champion.name} (${roleInfo.emoji} ${roleInfo.name})`)
-    .setDescription(description)
+    .setTitle(`Build: ${build.champion.name} (${roleInfo.emoji} ${roleInfo.name})`)
+    .setDescription(desc)
     .setColor(color)
     .setThumbnail(`https://ddragon.leagueoflegends.com/cdn/${build.version}/img/champion/${build.champion.key}.png`)
     .setTimestamp();
 
-  // Item mítico
+  // --- Core Build ---
+  const coreLines = build.core.map((item, i) => {
+    const gold = item.gold ? ` — ${item.gold.toLocaleString()}g` : '';
+    const warn = !item.found ? ' [?]' : '';
+    return `**${i + 1}.** ${item.name}${gold}${warn}`;
+  });
+  embed.addFields({ name: 'Core Build', value: coreLines.join('\n') || 'N/A', inline: false });
+
+  // --- Botas ---
+  const bootsGold = build.boots?.gold ? ` — ${build.boots.gold.toLocaleString()}g` : '';
+  const bootsWarn = build.boots && !build.boots.found ? ' [?]' : '';
   embed.addFields({
-    name: '🗡️ Item Principal',
-    value: build.mythic?.name 
-      ? `**${build.mythic.name}**\n${build.mythic.gold?.toLocaleString() || 0}g`
-      : 'No definido',
+    name: 'Botas',
+    value: `**${build.boots?.name || 'N/A'}**${bootsGold}${bootsWarn}`,
     inline: true
   });
 
-  // Botas
+  // --- Gold Total ---
   embed.addFields({
-    name: '👟 Botas',
-    value: build.boots?.name 
-      ? `**${build.boots.name}**\n${build.boots.gold?.toLocaleString() || 0}g`
-      : 'No definidas',
-    inline: true
-  });
-
-  // Espacio
-  embed.addFields({ name: '\u200B', value: '\u200B', inline: true });
-
-  // Core items
-  const coreText = build.core
-    .filter(item => item?.name)
-    .map((item, i) => `${i + 1}. **${item.name}** (${item.gold?.toLocaleString() || 0}g)`)
-    .join('\n') || 'No definidos';
-
-  embed.addFields({
-    name: '⚔️ Core Items',
-    value: coreText,
-    inline: false
-  });
-
-  // Situacionales
-  const sitText = [
-    `vs AP: **${build.situational.vsAP?.name || 'N/A'}**`,
-    `vs AD: **${build.situational.vsAD?.name || 'N/A'}**`,
-    `vs Tanks: **${build.situational.vsTank?.name || 'N/A'}**`,
-    `vs Sustain: **${build.situational.vsSustain?.name || 'N/A'}**`
-  ].join('\n');
-
-  embed.addFields({
-    name: '🛡️ Items Situacionales',
-    value: sitText,
-    inline: false
-  });
-
-  // Runas
-  embed.addFields({
-    name: '📜 Runas Recomendadas',
-    value: `**${build.runes.primary}** (${build.runes.tree})`,
-    inline: true
-  });
-
-  // Gold total
-  embed.addFields({
-    name: '💰 Gold Total',
+    name: 'Gold Total',
     value: `**${build.totalGold.toLocaleString()}g**`,
     inline: true
   });
 
-  // Playstyle
+  embed.addFields({ name: '\u200B', value: '\u200B', inline: true });
+
+  // --- Situacionales ---
+  const sitLines = [];
+
+  const vsTank = build.situational?.vsTank;
+  if (vsTank) {
+    const g = vsTank.gold ? ` — ${vsTank.gold.toLocaleString()}g` : '';
+    sitLines.push(`vs Tanque: **${vsTank.name}**${g}`);
+  }
+
+  const vsBurst = build.situational?.vsBurst;
+  if (vsBurst) {
+    const g = vsBurst.gold ? ` — ${vsBurst.gold.toLocaleString()}g` : '';
+    sitLines.push(`vs Burst: **${vsBurst.name}**${g}`);
+  }
+
+  const vsAP = build.situational?.vsAP;
+  if (vsAP && vsAP.name !== vsBurst?.name) {
+    sitLines.push(`vs AP: ${vsAP.name}`);
+  }
+
+  const vsAD = build.situational?.vsAD;
+  if (vsAD && vsAD.name !== vsTank?.name) {
+    sitLines.push(`vs AD: ${vsAD.name}`);
+  }
+
   embed.addFields({
-    name: '🎮 Estilo de Juego',
+    name: 'Situacionales',
+    value: sitLines.join('\n') || 'N/A',
+    inline: false
+  });
+
+  // --- Runas ---
+  embed.addFields({
+    name: 'Runas',
+    value: `**${build.runes.keystone}** (${build.runes.tree})`,
+    inline: true
+  });
+
+  // --- Estilo de Juego ---
+  embed.addFields({
+    name: 'Estilo de Juego',
     value: build.playstyle,
     inline: false
   });
 
-  embed.setFooter({ text: `Datos de Data Dragon | Parche ${build.version}` });
+  embed.setFooter({ text: `Parche ${build.version} | ${sourceTag}` });
 
   return embed;
 }
 
-function buildRoleButtons(champKey, currentRole) {
+export function createRoleButtons(champKey, currentRole) {
   const roles = ['TOP', 'JUNGLE', 'MID', 'ADC', 'SUPPORT'];
   const emojis = { TOP: '🛡️', JUNGLE: '🌲', MID: '⚔️', ADC: '🏹', SUPPORT: '💚' };
-  
+
   return new ActionRowBuilder()
     .addComponents(
-      ...roles.map(role => 
+      ...roles.map(role =>
         new ButtonBuilder()
           .setCustomId(`build_${champKey}_${role}`)
           .setLabel(role)

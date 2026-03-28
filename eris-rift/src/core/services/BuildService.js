@@ -1,15 +1,13 @@
 import { CacheManager } from '../../integrations/cache/CacheManager.js';
 import { logger } from '../../shared/logger.js';
+import { CHAMPION_BUILDS, ARCHETYPE_BUILDS, ITEM_IDS } from '../data/builds.js';
 
 /**
- * Servicio de Builds - Recomienda builds basadas en Data Dragon
+ * Servicio de Builds - Builds curadas + Data Dragon items
  * 
- * FUENTE: Data Dragon item.json + lógica de recomendación
- * 
- * LIMITACIONES v1:
- * - No usa datos de winrate real (requeriría scraping de op.gg/u.gg)
- * - Builds basadas en roles y tipo de daño del campeón
- * - Items del parche actual de Data Dragon
+ * FUENTE PRINCIPAL: builds.js (datos curados por campeón/parche)
+ * FALLBACK: Arquetipos genéricos si el campeón no tiene build curada
+ * RESOLUCIÓN: Cada item se mapea contra Data Dragon para nombre exacto, gold e icono
  */
 export class BuildService {
   constructor() {
@@ -40,7 +38,6 @@ export class BuildService {
 
     logger.info(`[BuildService] Build para ${championName}, rol: ${role || 'auto'}, vs: ${vsChampion || 'ninguno'}`);
 
-    // Obtener datos del campeón
     const champKey = await this.findChampionKey(championName);
     if (!champKey) {
       throw new Error(`Campeón no encontrado: ${championName}`);
@@ -51,23 +48,37 @@ export class BuildService {
       throw new Error(`No se pudieron obtener datos de ${championName}`);
     }
 
-    // Determinar perfil del campeón
-    const profile = this.analyzeChampionProfile(champData);
-    
-    // Determinar contexto del matchup si aplica
-    let context = 'standard';
-    if (vsChampion) {
-      const vsKey = await this.findChampionKey(vsChampion);
-      if (vsKey) {
-        const vsData = await this.getChampionDetails(vsKey);
-        if (vsData) {
-          context = this.determineContext(champData, vsData);
-        }
-      }
+    // 1. Buscar build curada
+    const curatedBuild = this.findCuratedBuild(champData.name, champKey);
+    let buildData;
+    let source;
+
+    if (curatedBuild) {
+      buildData = curatedBuild;
+      source = 'curated';
+      logger.info(`[BuildService] Build curada para ${champData.name}`);
+    } else {
+      // 2. Fallback a arquetipo
+      const profile = this.analyzeChampionProfile(champData);
+      buildData = this.getArchetypeBuild(profile);
+      source = 'archetype';
+      logger.info(`[BuildService] Build arquetipo para ${champData.name} (${buildData._archetype})`);
     }
 
-    // Generar build
-    const build = this.generateBuild(profile, context);
+    // 3. Resolver items contra Data Dragon
+    const resolvedCore = buildData.core.map(name => this.resolveItem(name));
+    const resolvedBoots = this.resolveItem(buildData.boots);
+
+    const resolvedSituational = {};
+    for (const [key, name] of Object.entries(buildData.situational)) {
+      resolvedSituational[key] = this.resolveItem(name);
+    }
+
+    const effectiveRole = role || buildData.role || this.analyzeChampionProfile(champData).primaryRole;
+
+    // Gold total = core + boots
+    let totalGold = resolvedBoots.gold || 0;
+    resolvedCore.forEach(item => { totalGold += item.gold || 0; });
 
     return {
       champion: {
@@ -75,38 +86,132 @@ export class BuildService {
         title: champData.title,
         key: champKey,
         tags: champData.tags,
-        damageType: profile.damageType,
-        role: role || profile.primaryRole
+        damageType: buildData.damageType || 'AD',
+        role: effectiveRole
       },
-      context,
-      vsChampion: vsChampion || null,
-      mythic: build.mythic,
-      boots: build.boots,
-      core: build.core,
-      situational: build.situational,
-      runes: build.runes,
-      playstyle: build.playstyle,
-      totalGold: this.calculateTotalGold(build),
-      version: this.version
+      core: resolvedCore,
+      boots: resolvedBoots,
+      situational: resolvedSituational,
+      runes: buildData.runes,
+      playstyle: buildData.playstyle,
+      version: this.version,
+      source,
+      totalGold,
+      vsChampion: vsChampion || null
     };
   }
 
   /**
-   * Analizar perfil del campeón
+   * Buscar build curada por nombre o key del campeón
+   */
+  findCuratedBuild(champName, champKey) {
+    if (CHAMPION_BUILDS[champName]) return CHAMPION_BUILDS[champName];
+    if (CHAMPION_BUILDS[champKey]) return CHAMPION_BUILDS[champKey];
+
+    const normalized = champName.replace(/[^a-zA-Z]/g, '').toLowerCase();
+    for (const [key, build] of Object.entries(CHAMPION_BUILDS)) {
+      const keyNorm = key.replace(/[^a-zA-Z]/g, '').toLowerCase();
+      if (keyNorm === normalized) return build;
+    }
+
+    return null;
+  }
+
+  /**
+   * Obtener build de arquetipo según perfil del campeón
+   */
+  getArchetypeBuild(profile) {
+    const { damageType, primaryRole, tags, isTanky } = profile;
+
+    if (primaryRole === 'SUPPORT' && isTanky) {
+      return { ...ARCHETYPE_BUILDS.Support_Tank, role: 'SUPPORT', damageType, _archetype: 'Support_Tank' };
+    }
+    if (primaryRole === 'SUPPORT') {
+      return { ...ARCHETYPE_BUILDS.Support_Enchanter, role: 'SUPPORT', damageType, _archetype: 'Support_Enchanter' };
+    }
+    if (isTanky) {
+      return { ...ARCHETYPE_BUILDS.Tank, role: primaryRole, damageType, _archetype: 'Tank' };
+    }
+    if (tags.includes('Marksman')) {
+      return { ...ARCHETYPE_BUILDS.Marksman_AD, role: 'ADC', damageType: 'AD', _archetype: 'Marksman_AD' };
+    }
+    if (tags.includes('Assassin') && damageType === 'AP') {
+      return { ...ARCHETYPE_BUILDS.Assassin_AP, role: primaryRole, damageType, _archetype: 'Assassin_AP' };
+    }
+    if (tags.includes('Assassin')) {
+      return { ...ARCHETYPE_BUILDS.Assassin_AD, role: primaryRole, damageType, _archetype: 'Assassin_AD' };
+    }
+    if (damageType === 'AP') {
+      return { ...ARCHETYPE_BUILDS.Mage_AP, role: primaryRole, damageType, _archetype: 'Mage_AP' };
+    }
+    return { ...ARCHETYPE_BUILDS.Fighter_AD, role: primaryRole, damageType, _archetype: 'Fighter_AD' };
+  }
+
+  /**
+   * Resolver un item contra Data Dragon
+   * Prioridad: ITEM_IDS → fuzzy match → fallback con warning
+   */
+  resolveItem(itemName) {
+    if (!itemName) return { name: 'N/A', gold: 0, icon: null, found: false };
+
+    // 1. Lookup por ID conocido
+    const knownId = ITEM_IDS[itemName];
+    if (knownId && this.items && this.items[knownId]) {
+      const dd = this.items[knownId];
+      return {
+        name: dd.name,
+        nameEn: itemName,
+        id: knownId,
+        gold: dd.gold?.total || 0,
+        icon: `https://ddragon.leagueoflegends.com/cdn/${this.version}/img/item/${knownId}.png`,
+        found: true
+      };
+    }
+
+    // 2. Fuzzy match contra Data Dragon
+    if (this.items) {
+      const search = itemName.toLowerCase().replace(/[^a-z0-9]/g, '');
+      for (const [id, item] of Object.entries(this.items)) {
+        const norm = item.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (norm === search || norm.includes(search)) {
+          logger.info(`[BuildService] Fuzzy match: "${itemName}" → ${item.name} (${id})`);
+          return {
+            name: item.name,
+            nameEn: itemName,
+            id,
+            gold: item.gold?.total || 0,
+            icon: `https://ddragon.leagueoflegends.com/cdn/${this.version}/img/item/${id}.png`,
+            found: true
+          };
+        }
+      }
+    }
+
+    // 3. No encontrado
+    logger.warn(`[BuildService] ⚠️ Item NO encontrado en Data Dragon: "${itemName}" (ID conocido: ${knownId || 'ninguno'})`);
+    return {
+      name: itemName,
+      nameEn: itemName,
+      id: null,
+      gold: 0,
+      icon: null,
+      found: false
+    };
+  }
+
+  /**
+   * Analizar perfil del campeón desde Data Dragon
    */
   analyzeChampionProfile(champData) {
     const tags = champData.tags || [];
-    
-    // Determinar tipo de daño
+
     let damageType = 'AD';
-    const apChampions = ['Mage'];
     const apAssassins = ['Akali', 'Diana', 'Evelynn', 'Fizz', 'Kassadin', 'Katarina', 'Leblanc', 'Ekko', 'Elise', 'Nidalee'];
-    
+
     if (tags.includes('Mage')) damageType = 'AP';
     if (tags.includes('Support') && !tags.includes('Tank')) damageType = 'AP';
     if (apAssassins.includes(champData.name)) damageType = 'AP';
 
-    // Determinar rol principal
     let primaryRole = 'MID';
     if (tags.includes('Marksman')) primaryRole = 'ADC';
     if (tags.includes('Support')) primaryRole = 'SUPPORT';
@@ -114,236 +219,14 @@ export class BuildService {
     if (tags.includes('Fighter') && !tags.includes('Assassin')) primaryRole = 'TOP';
     if (tags.includes('Assassin') && damageType === 'AD') primaryRole = 'MID';
 
-    // Determinar si es tanky
-    const isTanky = tags.includes('Tank') || 
-                    (champData.stats.armor > 35 && champData.stats.hp > 600);
+    const isTanky = tags.includes('Tank') || (champData.stats.armor > 35 && champData.stats.hp > 600);
 
-    // Determinar si es burst o sustained
-    const isBurst = tags.includes('Assassin') || tags.includes('Mage');
-
-    return {
-      damageType,
-      primaryRole,
-      isTanky,
-      isBurst,
-      tags
-    };
+    return { damageType, primaryRole, isTanky, tags };
   }
 
-  /**
-   * Determinar contexto del matchup
-   */
-  determineContext(champData, vsData) {
-    const vsTags = vsData.tags || [];
-    const vsStats = vsData.stats;
-
-    // vs Tank
-    if (vsTags.includes('Tank') || vsStats.armor > 40) {
-      return 'vs_tank';
-    }
-
-    // vs Burst (Assassin/Mage)
-    if (vsTags.includes('Assassin') || vsTags.includes('Mage')) {
-      return 'vs_burst';
-    }
-
-    // vs Sustain/Healer
-    if (vsData.name === 'Soraka' || vsData.name === 'Yuumi' || 
-        vsData.name === 'Aatrox' || vsData.name === 'Vladimir') {
-      return 'vs_sustain';
-    }
-
-    return 'standard';
-  }
-
-  /**
-   * Generar build según perfil y contexto
-   */
-  generateBuild(profile, context) {
-    // Builds base por tipo de daño
-    if (profile.damageType === 'AP') {
-      return this.generateAPBuild(profile, context);
-    } else if (profile.tags.includes('Marksman')) {
-      return this.generateADCBuild(profile, context);
-    } else if (profile.isTanky) {
-      return this.generateTankBuild(profile, context);
-    } else {
-      return this.generateADBuild(profile, context);
-    }
-  }
-
-  /**
-   * Build AP (Mages, AP Assassins)
-   */
-  generateAPBuild(profile, context) {
-    const build = {
-      mythic: this.getItem('Stormsurge') || this.getItem('Luden\'s Companion'),
-      boots: this.getItem('Sorcerer\'s Shoes') || this.getItem('Botas de Hechicero'),
-      core: [
-        this.getItem('Shadowflame') || this.getItem('Rabadon\'s Deathcap'),
-        this.getItem('Rabadon\'s Deathcap') || this.getItem('Sombrero Mortal de Rabadon'),
-        this.getItem('Void Staff') || this.getItem('Bastón del Vacío')
-      ],
-      situational: {
-        vsAP: this.getItem('Banshee\'s Veil') || this.getItem('Velo de la Banshee'),
-        vsAD: this.getItem('Zhonya\'s Hourglass') || this.getItem('Reloj de Arena de Zhonya'),
-        vsTank: this.getItem('Void Staff') || this.getItem('Bastón del Vacío'),
-        vsSustain: this.getItem('Morellonomicon')
-      },
-      runes: {
-        primary: profile.isBurst ? 'Electrocutar' : 'Cometa Arcano',
-        tree: 'Dominación/Brujería'
-      },
-      playstyle: profile.isBurst 
-        ? 'Buscar picks y combos rápidos. Entrar cuando haya ventaja numérica.'
-        : 'Pokear desde distancia segura. Usar control de masas en teamfights.'
-    };
-
-    // Ajustes por contexto
-    if (context === 'vs_tank') {
-      build.core[2] = this.getItem('Void Staff') || this.getItem('Bastón del Vacío');
-      build.playstyle += ' Priorizar penetración mágica vs tanques.';
-    }
-    if (context === 'vs_burst') {
-      build.core.unshift(this.getItem('Zhonya\'s Hourglass') || this.getItem('Reloj de Arena de Zhonya'));
-      build.playstyle += ' Guardar Zhonya para el burst enemigo.';
-    }
-
-    return build;
-  }
-
-  /**
-   * Build AD (Fighters, AD Assassins)
-   */
-  generateADBuild(profile, context) {
-    const build = {
-      mythic: profile.isBurst 
-        ? (this.getItem('Youmuu\'s Ghostblade') || this.getItem('Filo Fantasmal de Youmuu'))
-        : (this.getItem('Trinity Force') || this.getItem('Fuerza de la Trinidad')),
-      boots: this.getItem('Plated Steelcaps') || this.getItem('Botas Tabi'),
-      core: [
-        this.getItem('Black Cleaver') || this.getItem('Cuchilla Negra'),
-        this.getItem('Death\'s Dance') || this.getItem('Danza de la Muerte'),
-        this.getItem('Sterak\'s Gage') || this.getItem('Calibre de Sterak')
-      ],
-      situational: {
-        vsAP: this.getItem('Maw of Malmortius') || this.getItem('Fauces de Malmortius'),
-        vsAD: this.getItem('Guardian Angel') || this.getItem('Ángel Guardián'),
-        vsTank: this.getItem('Lord Dominik\'s Regards') || this.getItem('Saludos de Lord Dominik'),
-        vsSustain: this.getItem('Executioner\'s Calling') || this.getItem('Llamado del Verdugo')
-      },
-      runes: {
-        primary: profile.isBurst ? 'Electrocutar' : 'Conquistador',
-        tree: profile.isBurst ? 'Dominación' : 'Precisión'
-      },
-      playstyle: profile.isBurst
-        ? 'Flanquear y eliminar carries. Entrar después del engage inicial.'
-        : 'Tradeos extendidos. Usar sustain para ganar peleas largas.'
-    };
-
-    if (context === 'vs_tank') {
-      build.core[0] = this.getItem('Black Cleaver') || this.getItem('Cuchilla Negra');
-    }
-
-    return build;
-  }
-
-  /**
-   * Build ADC (Marksmen)
-   */
-  generateADCBuild(profile, context) {
-    const build = {
-      mythic: this.getItem('Kraken Slayer') || this.getItem('Matakrakens'),
-      boots: this.getItem('Berserker\'s Greaves') || this.getItem('Grebas del Berserker'),
-      core: [
-        this.getItem('Infinity Edge') || this.getItem('Filo Infinito'),
-        this.getItem('Phantom Dancer') || this.getItem('Bailarín Fantasma'),
-        this.getItem('Lord Dominik\'s Regards') || this.getItem('Saludos de Lord Dominik')
-      ],
-      situational: {
-        vsAP: this.getItem('Wit\'s End') || this.getItem('Ingenio'),
-        vsAD: this.getItem('Guardian Angel') || this.getItem('Ángel Guardián'),
-        vsTank: this.getItem('Lord Dominik\'s Regards'),
-        vsSustain: this.getItem('Mortal Reminder') || this.getItem('Recordatorio Mortal')
-      },
-      runes: {
-        primary: 'Cadencia Letal',
-        tree: 'Precisión'
-      },
-      playstyle: 'Posicionarse atrás del equipo. Atacar al objetivo más cercano seguro. Priorizar supervivencia.'
-    };
-
-    if (context === 'vs_burst') {
-      build.situational.rush = this.getItem('Shieldbow') || this.getItem('Guardian Angel');
-      build.playstyle += ' Considerar Shieldbow si hay mucho burst enemigo.';
-    }
-
-    return build;
-  }
-
-  /**
-   * Build Tank
-   */
-  generateTankBuild(profile, context) {
-    const build = {
-      mythic: this.getItem('Heartsteel') || this.getItem('Corazón de Acero'),
-      boots: this.getItem('Plated Steelcaps') || this.getItem('Botas de Acero'),
-      core: [
-        this.getItem('Sunfire Aegis') || this.getItem('Égida de Fuego Solar'),
-        this.getItem('Thornmail') || this.getItem('Malla de Espinas'),
-        this.getItem('Force of Nature') || this.getItem('Fuerza de la Naturaleza')
-      ],
-      situational: {
-        vsAP: this.getItem('Force of Nature') || this.getItem('Fuerza de la Naturaleza'),
-        vsAD: this.getItem('Frozen Heart') || this.getItem('Corazón Helado'),
-        vsTank: this.getItem('Sunfire Aegis'),
-        vsSustain: this.getItem('Thornmail')
-      },
-      runes: {
-        primary: 'Garras Inmortales',
-        tree: 'Resolución'
-      },
-      playstyle: 'Iniciar peleas y absorber daño. Proteger a los carries. Usar CC en objetivos prioritarios.'
-    };
-
-    return build;
-  }
-
-  /**
-   * Obtener item por nombre
-   */
-  getItem(itemName) {
-    if (!this.items) return { name: itemName, gold: 0 };
-
-    // Buscar item por nombre
-    for (const [id, item] of Object.entries(this.items)) {
-      if (item.name.toLowerCase().includes(itemName.toLowerCase())) {
-        return {
-          id,
-          name: item.name,
-          gold: item.gold?.total || 0,
-          image: `https://ddragon.leagueoflegends.com/cdn/${this.version}/img/item/${id}.png`
-        };
-      }
-    }
-
-    return { name: itemName, gold: 0 };
-  }
-
-  /**
-   * Calcular gold total
-   */
-  calculateTotalGold(build) {
-    let total = 0;
-    if (build.mythic?.gold) total += build.mythic.gold;
-    if (build.boots?.gold) total += build.boots.gold;
-    build.core.forEach(item => {
-      if (item?.gold) total += item.gold;
-    });
-    return total;
-  }
-
-  // === Métodos auxiliares ===
+  // ═══════════════════════════════════════════════════════════════
+  // Métodos auxiliares Data Dragon
+  // ═══════════════════════════════════════════════════════════════
 
   async getLatestVersion() {
     const cacheKey = 'ddragon:version';
@@ -357,6 +240,7 @@ export class BuildService {
       await this.cache.set(cacheKey, latest, 1800);
       return latest;
     } catch (error) {
+      logger.error('[BuildService] Error obteniendo versión:', error.message);
       return '14.24.1';
     }
   }
@@ -371,9 +255,10 @@ export class BuildService {
       const response = await fetch(url);
       const data = await response.json();
       await this.cache.set(cacheKey, data.data, 86400 * 7);
-      logger.info(`[BuildService] ${Object.keys(data.data).length} items cargados`);
+      logger.info(`[BuildService] ${Object.keys(data.data).length} items cargados (v${this.version})`);
       return data.data;
     } catch (error) {
+      logger.error('[BuildService] Error cargando items:', error.message);
       return {};
     }
   }
@@ -387,7 +272,6 @@ export class BuildService {
     for (const [key, data] of Object.entries(championsBasic)) {
       const keyNorm = key.toLowerCase();
       const nameNorm = data.name.toLowerCase().replace(/[^a-z0-9]/g, '');
-      
       if (keyNorm === normalized || nameNorm === normalized) return key;
       if (keyNorm.includes(normalized) || nameNorm.includes(normalized)) return key;
     }
@@ -407,6 +291,7 @@ export class BuildService {
       await this.cache.set(cacheKey, data.data, 86400 * 7);
       return data.data;
     } catch (error) {
+      logger.error('[BuildService] Error cargando campeones:', error.message);
       return {};
     }
   }
@@ -425,6 +310,7 @@ export class BuildService {
       await this.cache.set(cacheKey, champData, 86400 * 7);
       return champData;
     } catch (error) {
+      logger.error(`[BuildService] Error cargando detalles de ${championKey}:`, error.message);
       return null;
     }
   }
