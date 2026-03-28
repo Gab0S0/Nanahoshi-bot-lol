@@ -5,12 +5,11 @@ import { ProfileService } from '../../core/services/ProfileService.js';
 import { PlayerNotFoundError, RateLimitError, ErisError } from '../../shared/errors/index.js';
 import { logger } from '../../shared/logger.js';
 
-// Instancia del servicio
 const profileService = new ProfileService();
 
 export const data = new SlashCommandBuilder()
   .setName('perfil')
-  .setDescription('Muestra el perfil completo de un jugador')
+  .setDescription('Muestra el perfil de un jugador')
   .addStringOption(option =>
     option
       .setName('invocador')
@@ -44,13 +43,9 @@ export async function execute(interaction) {
   const [gameName, tagLine] = invocador.split('#');
 
   try {
-    // Obtener perfil real de Riot API
     const profile = await profileService.getProfile(gameName, tagLine, region);
+    const embed = buildProfileEmbed(profile);
 
-    // Construir embed con datos reales
-    const embed = buildProfileEmbed(profile, region);
-
-    // Botones
     const row = new ActionRowBuilder()
       .addComponents(
         new ButtonBuilder()
@@ -69,79 +64,73 @@ export async function execute(interaction) {
 
   } catch (error) {
     logger.error('Error en /perfil:', error);
-    
     const errorEmbed = buildErrorEmbed(error, gameName, tagLine, region);
     await interaction.editReply({ embeds: [errorEmbed] });
   }
 }
 
-/**
- * Construir embed de perfil
- */
-function buildProfileEmbed(profile, region) {
-  const soloq = profile.ranks.soloq;
-  const flex = profile.ranks.flex;
-
-  // Determinar tier principal (SoloQ > Flex > Unranked)
-  const mainRank = soloq || flex;
-  const tierInfo = mainRank ? (TIERS[mainRank.tier] || TIERS.IRON) : null;
-
+function buildProfileEmbed(profile) {
   const embed = new EmbedBuilder()
     .setAuthor({
       name: `${profile.gameName}#${profile.tagLine}`,
       iconURL: profile.profileIconUrl
     })
     .setThumbnail(profile.profileIconUrl)
+    .setColor(EMBED_COLORS.ERIS)
     .setTimestamp();
 
-  // Título según rango
-  if (mainRank) {
-    embed.setTitle(`${tierInfo.emoji} ${tierInfo.name} ${mainRank.rank}`);
-    embed.setColor(tierInfo.color);
-  } else {
-    embed.setTitle('🎮 Sin clasificar');
-    embed.setColor(EMBED_COLORS.NEUTRAL);
-  }
-
-  // Campo de nivel
+  // Nivel
   embed.addFields({
     name: '📊 Nivel',
-    value: `${profile.summonerLevel}`,
+    value: `**${profile.summonerLevel}**`,
     inline: true
   });
 
-  // Campo de SoloQ
-  if (soloq) {
-    embed.addFields({
-      name: '🏆 Solo/Duo',
-      value: `${TIERS[soloq.tier]?.emoji || ''} ${soloq.tier} ${soloq.rank}\n${soloq.lp} LP`,
-      inline: true
-    });
-    embed.addFields({
-      name: '📈 Winrate SoloQ',
-      value: `${soloq.winrate}%\n(${soloq.wins}W ${soloq.losses}L)`,
-      inline: true
-    });
-  } else {
-    embed.addFields({
-      name: '🏆 Solo/Duo',
-      value: 'Sin clasificar',
-      inline: true
-    });
-    embed.addFields({
-      name: '\u200B',
-      value: '\u200B',
-      inline: true
-    });
-  }
+  // Región
+  embed.addFields({
+    name: '🌎 Región',
+    value: profile.region,
+    inline: true
+  });
 
-  // Campo de Flex (si existe)
-  if (flex) {
+  // Espacio
+  embed.addFields({
+    name: '\u200B',
+    value: '\u200B',
+    inline: true
+  });
+
+  // Rank - mostrar mensaje si no está disponible
+  if (profile.ranks.unavailable) {
     embed.addFields({
-      name: '👥 Flexible',
-      value: `${TIERS[flex.tier]?.emoji || ''} ${flex.tier} ${flex.rank} | ${flex.lp} LP | ${flex.winrate}%`,
+      name: '🏆 Ranked',
+      value: [
+        '⚠️ **Rank no disponible**',
+        '_Limitación temporal de Riot API_',
+        '_El endpoint no proporciona el ID necesario_'
+      ].join('\n'),
       inline: false
     });
+  } else {
+    // Si en el futuro se arregla, mostrar ranks
+    if (profile.ranks.soloq) {
+      const soloq = profile.ranks.soloq;
+      const tierInfo = TIERS[soloq.tier] || TIERS.IRON;
+      embed.addFields({
+        name: '🏆 Solo/Duo',
+        value: `${tierInfo.emoji} ${tierInfo.name} ${soloq.rank}\n${soloq.lp} LP | ${soloq.winrate}%`,
+        inline: true
+      });
+    }
+    if (profile.ranks.flex) {
+      const flex = profile.ranks.flex;
+      const tierInfo = TIERS[flex.tier] || TIERS.IRON;
+      embed.addFields({
+        name: '👥 Flex',
+        value: `${tierInfo.emoji} ${tierInfo.name} ${flex.rank}\n${flex.lp} LP`,
+        inline: true
+      });
+    }
   }
 
   // Campeones favoritos
@@ -159,25 +148,13 @@ function buildProfileEmbed(profile, region) {
     });
   }
 
-  // Indicadores especiales
-  if (mainRank?.hotStreak) {
-    embed.addFields({
-      name: '🔥 Racha',
-      value: '¡En racha de victorias!',
-      inline: true
-    });
-  }
-
   embed.setFooter({ 
-    text: `Región: ${region} | Parche ${profile.version}` 
+    text: `Región: ${profile.region} | Parche ${profile.version}` 
   });
 
   return embed;
 }
 
-/**
- * Construir embed de error
- */
 function buildErrorEmbed(error, gameName, tagLine, region) {
   if (error instanceof PlayerNotFoundError) {
     return new EmbedBuilder()
@@ -189,8 +166,8 @@ function buildErrorEmbed(error, gameName, tagLine, region) {
         value: [
           '• Verificá que el nombre esté bien escrito',
           '• El formato correcto es: `Nombre#TAG`',
-          '• Asegurate de usar la región correcta',
-          '• El tag es sensible a mayúsculas/minúsculas'
+          '• El TAG es sensible a mayúsculas',
+          '• Asegurate de usar la región correcta'
         ].join('\n')
       });
   }
@@ -198,7 +175,7 @@ function buildErrorEmbed(error, gameName, tagLine, region) {
   if (error instanceof RateLimitError) {
     return new EmbedBuilder()
       .setTitle('⏳ Demasiadas solicitudes')
-      .setDescription('Estoy procesando muchas solicitudes. Intentá de nuevo en unos segundos.')
+      .setDescription('Intentá de nuevo en unos segundos.')
       .setColor(EMBED_COLORS.WARNING);
   }
 
@@ -210,10 +187,9 @@ function buildErrorEmbed(error, gameName, tagLine, region) {
       .setFooter({ text: `Código: ${error.code}` });
   }
 
-  // Error genérico
   return new EmbedBuilder()
     .setTitle('❌ Error')
-    .setDescription('Ocurrió un error al obtener el perfil. Intentá de nuevo.')
+    .setDescription('Ocurrió un error inesperado.')
     .setColor(EMBED_COLORS.ERROR)
     .setFooter({ text: error.message || 'Error desconocido' });
 }
