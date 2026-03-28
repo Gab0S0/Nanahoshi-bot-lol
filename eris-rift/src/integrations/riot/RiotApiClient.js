@@ -27,6 +27,9 @@ export class RiotApiClient {
       maxDelay: 30000,
     };
 
+    // Debug mode
+    this.debug = true;
+
     logger.info('RiotApiClient inicializado');
   }
 
@@ -42,6 +45,11 @@ export class RiotApiClient {
   async _executeWithRetry(url, attempt = 0) {
     const startTime = Date.now();
 
+    // DEBUG: Log de request
+    if (this.debug) {
+      logger.info(`[RiotAPI REQUEST] GET ${url}`);
+    }
+
     try {
       const response = await fetch(url, {
         headers: {
@@ -51,35 +59,69 @@ export class RiotApiClient {
       });
 
       const duration = Date.now() - startTime;
+      
+      // DEBUG: Log de status
+      if (this.debug) {
+        logger.info(`[RiotAPI RESPONSE] Status: ${response.status} (${duration}ms)`);
+      }
+
       logApi(url, response.status, duration);
 
       // Rate limited
       if (response.status === 429) {
         const retryAfter = parseInt(response.headers.get('Retry-After') || '1');
+        logger.warn(`[RiotAPI] Rate limited, retry after ${retryAfter}s`);
         throw new RateLimitError(retryAfter);
       }
 
       // Not found
       if (response.status === 404) {
+        logger.debug(`[RiotAPI] 404 Not Found`);
         return null;
       }
 
       // Client errors (no retry)
       if (response.status >= 400 && response.status < 500) {
-        throw new RiotApiError(response.status, url, await response.text());
+        const errorText = await response.text();
+        logger.error(`[RiotAPI] Client error ${response.status}: ${errorText}`);
+        throw new RiotApiError(response.status, url, errorText);
       }
 
       // Server errors (retry)
       if (response.status >= 500) {
+        logger.error(`[RiotAPI] Server error ${response.status}`);
         throw new RiotApiError(response.status, url, 'Server error');
       }
 
-      return response.json();
+      // Obtener respuesta como texto primero para debug
+      const responseText = await response.text();
+      
+      // DEBUG: Log de respuesta RAW
+      if (this.debug) {
+        logger.info(`[RiotAPI RAW BODY] ${responseText.substring(0, 500)}${responseText.length > 500 ? '...' : ''}`);
+      }
+
+      // Parsear JSON
+      let data;
+      try {
+        data = JSON.parse(responseText);
+      } catch (parseError) {
+        logger.error(`[RiotAPI] Error parseando JSON: ${parseError.message}`);
+        throw new RiotApiError(500, url, 'Invalid JSON response');
+      }
+
+      // DEBUG: Log de campos del objeto
+      if (this.debug && typeof data === 'object' && data !== null) {
+        const keys = Object.keys(data);
+        logger.info(`[RiotAPI PARSED] Campos: ${keys.join(', ')}`);
+      }
+
+      return data;
     } catch (error) {
       // Retry logic for server errors
       if (this._shouldRetry(error, attempt)) {
         const delay = this._calculateDelay(attempt);
-        logger.warn(`Retry ${attempt + 1}/${this.retryConfig.maxRetries} en ${delay}ms`);
+        logger.warn(`[RiotAPI] Retry ${attempt + 1}/${this.retryConfig.maxRetries} en ${delay}ms`);
         await this._sleep(delay);
         return this._executeWithRetry(url, attempt + 1);
       }

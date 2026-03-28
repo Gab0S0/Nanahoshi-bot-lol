@@ -171,13 +171,22 @@ export class ProfileService {
     const cached = await this.cache.get(cacheKey);
     if (cached) {
       logger.debug(`[getSummoner] Cache HIT: ${cacheKey}`);
-      return cached;
+      // DEBUG: Verificar que el cache tiene id
+      logger.info(`[getSummoner] Cache data keys: ${Object.keys(cached).join(', ')}`);
+      logger.info(`[getSummoner] Cache data.id: ${cached.id}`);
+      if (!cached.id) {
+        logger.warn(`[getSummoner] Cache corrupto (sin id), invalidando...`);
+        await this.cache.del(cacheKey);
+        // Continuar a hacer request
+      } else {
+        return cached;
+      }
     }
 
     const platformUrl = getPlatformUrl(region);
     const url = `${platformUrl}/lol/summoner/v4/summoners/by-puuid/${puuid}`;
     
-    logger.debug(`[getSummoner] Llamando API: ${url}`);
+    logger.info(`[getSummoner] Llamando API: ${url}`);
     
     const data = await this.apiClient.request(url);
 
@@ -186,7 +195,19 @@ export class ProfileService {
       return null;
     }
 
-    logger.debug(`[getSummoner] Respuesta API: id=${data.id}, level=${data.summonerLevel}, icon=${data.profileIconId}`);
+    // DEBUG: Log completo del objeto retornado
+    logger.info(`[getSummoner] Respuesta completa: ${JSON.stringify(data)}`);
+    logger.info(`[getSummoner] Campos recibidos: ${Object.keys(data).join(', ')}`);
+    logger.info(`[getSummoner] data.id = ${data.id} (tipo: ${typeof data.id})`);
+    logger.info(`[getSummoner] data.accountId = ${data.accountId}`);
+    logger.info(`[getSummoner] data.summonerLevel = ${data.summonerLevel}`);
+
+    // Validar que tiene id antes de cachear
+    if (!data.id) {
+      logger.error(`[getSummoner] ¡ALERTA! La API no retornó campo 'id'. Respuesta: ${JSON.stringify(data)}`);
+      // No cachear datos incompletos
+      return data; // Retornar igual para que falle arriba con error claro
+    }
 
     // Guardar en caché (1h)
     await this.cache.set(cacheKey, data, 3600);
