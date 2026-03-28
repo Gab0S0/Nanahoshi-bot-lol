@@ -79,56 +79,56 @@ function buildProfileEmbed(profile) {
     .setColor(EMBED_COLORS.ERIS)
     .setTimestamp();
 
-  // Nivel
-  embed.addFields({
-    name: '📊 Nivel',
-    value: `**${profile.summonerLevel}**`,
-    inline: true
-  });
+  // Nivel y Region
+  embed.addFields(
+    { name: 'Nivel', value: `**${profile.summonerLevel}**`, inline: true },
+    { name: 'Region', value: profile.region, inline: true },
+    { name: '\u200B', value: '\u200B', inline: true }
+  );
 
-  // Región
-  embed.addFields({
-    name: '🌎 Región',
-    value: profile.region,
-    inline: true
-  });
-
-  // Espacio
-  embed.addFields({
-    name: '\u200B',
-    value: '\u200B',
-    inline: true
-  });
-
-  // Rank - mostrar mensaje si no está disponible
+  // Rank
   if (profile.ranks.unavailable) {
     embed.addFields({
-      name: '🏆 Ranked',
-      value: [
-        '⚠️ **Rank no disponible**',
-        '_Limitación temporal de Riot API_',
-        '_El endpoint no proporciona el ID necesario_'
-      ].join('\n'),
+      name: 'Ranked',
+      value: 'Rank no disponible temporalmente',
       inline: false
     });
   } else {
-    // Si en el futuro se arregla, mostrar ranks
+    const hasAnyRank = profile.ranks.soloq || profile.ranks.flex;
+
     if (profile.ranks.soloq) {
-      const soloq = profile.ranks.soloq;
-      const tierInfo = TIERS[soloq.tier] || TIERS.IRON;
+      const s = profile.ranks.soloq;
+      const tierInfo = TIERS[s.tier] || { name: s.tier, emoji: '>' };
+      const winrateBar = buildWinrateBar(s.winrate);
       embed.addFields({
-        name: '🏆 Solo/Duo',
-        value: `${tierInfo.emoji} ${tierInfo.name} ${soloq.rank}\n${soloq.lp} LP | ${soloq.winrate}%`,
+        name: `${tierInfo.emoji} Solo/Duo`,
+        value: [
+          `**${tierInfo.name} ${s.rank}** — ${s.lp} LP`,
+          `${s.wins}W ${s.losses}L (${s.winrate}%)`,
+          winrateBar
+        ].join('\n'),
         inline: true
       });
     }
+
     if (profile.ranks.flex) {
-      const flex = profile.ranks.flex;
-      const tierInfo = TIERS[flex.tier] || TIERS.IRON;
+      const f = profile.ranks.flex;
+      const tierInfo = TIERS[f.tier] || { name: f.tier, emoji: '>' };
       embed.addFields({
-        name: '👥 Flex',
-        value: `${tierInfo.emoji} ${tierInfo.name} ${flex.rank}\n${flex.lp} LP`,
+        name: `${tierInfo.emoji} Flex`,
+        value: [
+          `**${tierInfo.name} ${f.rank}** — ${f.lp} LP`,
+          `${f.wins}W ${f.losses}L (${f.winrate}%)`
+        ].join('\n'),
         inline: true
+      });
+    }
+
+    if (!hasAnyRank) {
+      embed.addFields({
+        name: 'Ranked',
+        value: 'Sin clasificar esta temporada',
+        inline: false
       });
     }
   }
@@ -138,21 +138,30 @@ function buildProfileEmbed(profile) {
     const champText = profile.topChampions.map((c, i) => {
       const medal = ['🥇', '🥈', '🥉'][i];
       const points = c.points >= 1000 ? `${(c.points / 1000).toFixed(0)}k` : c.points;
-      return `${medal} **${c.championName}** - M${c.level} (${points})`;
+      return `${medal} **${c.championName}** — M${c.level} (${points})`;
     }).join('\n');
 
     embed.addFields({
-      name: '⭐ Campeones Favoritos',
+      name: 'Campeones Favoritos',
       value: champText,
       inline: false
     });
   }
 
-  embed.setFooter({ 
-    text: `Región: ${profile.region} | Parche ${profile.version}` 
+  embed.setFooter({
+    text: `${profile.region} | Parche ${profile.version}`
   });
 
   return embed;
+}
+
+/**
+ * Barra visual de winrate
+ */
+function buildWinrateBar(winrate) {
+  const filled = Math.round(winrate / 10);
+  const empty = 10 - filled;
+  return '`' + '■'.repeat(filled) + '□'.repeat(empty) + '`';
 }
 
 function buildErrorEmbed(error, gameName, tagLine, region) {

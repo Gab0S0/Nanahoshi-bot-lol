@@ -3,14 +3,11 @@ import { logger } from '../../shared/logger.js';
 import { ProfileService } from '../../core/services/ProfileService.js';
 import { HistoryService } from '../../core/services/HistoryService.js';
 import { CooldownService } from '../../core/services/CooldownService.js';
-import { BuildService } from '../../core/services/BuildService.js';
-import { createBuildEmbed, createRoleButtons } from '../commands/build.js';
 import { EMBED_COLORS, TIERS, ROLES } from '../../shared/config/constants.js';
 
 const profileService = new ProfileService();
 const historyService = new HistoryService();
 const cooldownService = new CooldownService();
-const buildService = new BuildService();
 
 /**
  * Manejar interacciones de botones
@@ -58,7 +55,10 @@ export async function handleButton(interaction) {
         break;
 
       case 'build':
-        await handleBuild(interaction, parts);
+        await interaction.reply({
+          content: 'El comando de build está temporalmente en mantenimiento.',
+          ephemeral: true
+        });
         break;
 
       default:
@@ -166,42 +166,6 @@ async function handleCooldownWithCDR(interaction, parts) {
 // BUILD
 // ═══════════════════════════════════════════════════════════════════
 
-async function handleBuild(interaction, parts) {
-  await interaction.deferReply();
-  
-  const hasVs = parts.includes('vs');
-  
-  let champKey, role, vsChamp;
-  
-  if (hasVs) {
-    const vsIndex = parts.indexOf('vs');
-    champKey = parts.slice(1, vsIndex).join('_');
-    vsChamp = parts.slice(vsIndex + 1).join('_');
-    role = null;
-  } else {
-    const lastPart = parts[parts.length - 1];
-    const roles = ['TOP', 'JUNGLE', 'MID', 'ADC', 'SUPPORT'];
-    
-    if (roles.includes(lastPart)) {
-      champKey = parts.slice(1, -1).join('_');
-      role = lastPart;
-    } else {
-      champKey = parts.slice(1).join('_');
-      role = null;
-    }
-  }
-
-  if (!champKey) {
-    return interaction.editReply({ content: 'Campeón no especificado.', ephemeral: true });
-  }
-
-  const build = await buildService.getBuild(champKey, role, vsChamp);
-  const embed = createBuildEmbed(build);
-  const row = createRoleButtons(build.champion.key, build.champion.role);
-
-  await interaction.editReply({ embeds: [embed], components: [row] });
-}
-
 // ═══════════════════════════════════════════════════════════════════
 // EMBED BUILDERS
 // ═══════════════════════════════════════════════════════════════════
@@ -213,29 +177,61 @@ function buildProfileEmbed(profile) {
     .setColor(EMBED_COLORS.ERIS)
     .setTimestamp()
     .addFields(
-      { name: '📊 Nivel', value: `**${profile.summonerLevel}**`, inline: true },
-      { name: '🌎 Región', value: profile.region, inline: true },
+      { name: 'Nivel', value: `**${profile.summonerLevel}**`, inline: true },
+      { name: 'Region', value: profile.region, inline: true },
       { name: '\u200B', value: '\u200B', inline: true }
     );
 
   if (profile.ranks.unavailable) {
     embed.addFields({
-      name: '🏆 Ranked',
-      value: '⚠️ _No disponible (limitación API)_',
+      name: 'Ranked',
+      value: 'Rank no disponible temporalmente',
       inline: false
     });
+  } else {
+    const hasAnyRank = profile.ranks.soloq || profile.ranks.flex;
+
+    if (profile.ranks.soloq) {
+      const s = profile.ranks.soloq;
+      const tierInfo = TIERS[s.tier] || { name: s.tier, emoji: '>' };
+      const filled = Math.round(s.winrate / 10);
+      const bar = '`' + '■'.repeat(filled) + '□'.repeat(10 - filled) + '`';
+      embed.addFields({
+        name: `${tierInfo.emoji} Solo/Duo`,
+        value: `**${tierInfo.name} ${s.rank}** — ${s.lp} LP\n${s.wins}W ${s.losses}L (${s.winrate}%)\n${bar}`,
+        inline: true
+      });
+    }
+
+    if (profile.ranks.flex) {
+      const f = profile.ranks.flex;
+      const tierInfo = TIERS[f.tier] || { name: f.tier, emoji: '>' };
+      embed.addFields({
+        name: `${tierInfo.emoji} Flex`,
+        value: `**${tierInfo.name} ${f.rank}** — ${f.lp} LP\n${f.wins}W ${f.losses}L (${f.winrate}%)`,
+        inline: true
+      });
+    }
+
+    if (!hasAnyRank) {
+      embed.addFields({
+        name: 'Ranked',
+        value: 'Sin clasificar esta temporada',
+        inline: false
+      });
+    }
   }
 
   if (profile.topChampions?.length > 0) {
     const champText = profile.topChampions.map((c, i) => {
       const medal = ['🥇', '🥈', '🥉'][i];
       const points = c.points >= 1000 ? `${(c.points / 1000).toFixed(0)}k` : c.points;
-      return `${medal} **${c.championName}** - M${c.level} (${points})`;
+      return `${medal} **${c.championName}** — M${c.level} (${points})`;
     }).join('\n');
-    embed.addFields({ name: '⭐ Campeones Favoritos', value: champText, inline: false });
+    embed.addFields({ name: 'Campeones Favoritos', value: champText, inline: false });
   }
 
-  embed.setFooter({ text: `Región: ${profile.region} | Parche ${profile.version}` });
+  embed.setFooter({ text: `${profile.region} | Parche ${profile.version}` });
   return embed;
 }
 

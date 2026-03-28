@@ -30,11 +30,11 @@ src/
 ### MVP - 5 Comandos
 | Comando | Descripción | Estado |
 |---------|-------------|--------|
-| `/perfil` | Perfil completo de jugador | ✅ **RIOT API REAL** |
+| `/perfil` | Perfil completo de jugador | ✅ **RIOT API REAL + RANK** |
 | `/historial` | Últimas partidas | ✅ **RIOT API REAL** |
 | `/matchup` | Análisis de enfrentamiento | ✅ **DATA DRAGON** |
 | `/cooldown` | Cooldowns de habilidades | ✅ **DATA DRAGON** |
-| `/build` | Build recomendada | ✅ **CURADA + DATA DRAGON** |
+| `/build` | Build recomendada | ⏸️ **CONGELADO (mantenimiento)** |
 
 ### Fase 2 (Backlog)
 | Comando | Prioridad |
@@ -118,19 +118,22 @@ src/
 - [x] Integrar Riot API real en `/perfil`
 - [x] Integrar Riot API real en `/historial`
 - [x] Cachear respuestas en Redis/Memory
+- [x] Recuperar Elo/Rank via summoner-v4 id -> league-v4
+- [x] Congelar `/build` temporalmente
 
 ### P1 - Alta prioridad
 - [x] Integrar Data Dragon en `/matchup`
 - [x] Integrar Data Dragon en `/cooldown`
-- [x] Integrar Data Dragon en `/build` (builds curadas + resolución DD)
+- [x] Integrar Data Dragon en `/build` (builds curadas - CONGELADO)
 - [ ] Implementar autocompletado con campeones reales
 - [ ] MongoDB: persistir preferencias/perfiles de usuarios
-- [ ] Redis: caché real para Riot API y Data Dragon
+- [ ] Redis: cache real para Riot API y Data Dragon
 
 ### P2 - Media prioridad
-- [ ] Comando `/analizar` (coach básico)
+- [ ] Comando `/analizar` (coach basico)
 - [ ] Paginación de historial
-- [ ] Soporte multi-región
+- [ ] Soporte multi-region
+- [ ] Reactivar /build con builds mejoradas
 
 ### P3 - Baja prioridad
 - [ ] Soporte multi-idioma (EN)
@@ -150,7 +153,8 @@ REDIS_URL=          # Opcional
 
 ## Próximos Pasos
 
-1. Probar `/build` con Ahri, Camille, Mordekaiser y Jinx en Discord
-2. Conectar MongoDB para persistencia de perfiles
-3. Conectar Redis real para caché de API calls
-4. Implementar comando `/analizar` (coach)
+1. Probar `/perfil` - verificar si el rank aparece con summoner-v4 id
+2. Verificar `/build` muestra mensaje de mantenimiento
+3. Verificar `/matchup` ya no tiene botón de build
+4. Conectar MongoDB para persistencia
+5. Implementar comando `/analizar` (coach)

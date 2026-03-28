@@ -147,14 +147,14 @@ function buildMatchupButtons(analysis) {
   return new ActionRowBuilder()
     .addComponents(
       new ButtonBuilder()
-        .setCustomId(`cooldown_${c2Key}`)
-        .setLabel(`Cooldowns ${analysis.champion2.name}`)
+        .setCustomId(`cooldown_${c1Key}`)
+        .setLabel(`CDs ${analysis.champion1.name}`)
         .setStyle(ButtonStyle.Secondary)
         .setEmoji('⏱️'),
       new ButtonBuilder()
-        .setCustomId(`build_${c1Key}_vs_${c2Key}`)
-        .setLabel('Build vs Este Matchup')
-        .setStyle(ButtonStyle.Primary)
-        .setEmoji('🛠️')
+        .setCustomId(`cooldown_${c2Key}`)
+        .setLabel(`CDs ${analysis.champion2.name}`)
+        .setStyle(ButtonStyle.Secondary)
+        .setEmoji('⏱️')
     );
 }
