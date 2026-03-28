@@ -2,7 +2,7 @@ import { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, But
 import { REGION_CHOICES } from '../../shared/config/regions.js';
 import { EMBED_COLORS } from '../../shared/config/constants.js';
 import { HistoryService } from '../../core/services/HistoryService.js';
-import { PlayerNotFoundError, RateLimitError } from '../../shared/errors/index.js';
+import { PlayerNotFoundError, RateLimitError, ErisError } from '../../shared/errors/index.js';
 import { logger } from '../../shared/logger.js';
 
 // Instancia del servicio
@@ -183,6 +183,14 @@ function buildErrorEmbed(error, gameName, tagLine, region) {
       .setTitle('⏳ Demasiadas solicitudes')
       .setDescription('Estoy procesando muchas solicitudes. Intentá de nuevo en unos segundos.')
       .setColor(EMBED_COLORS.WARNING);
+  }
+
+  if (error instanceof ErisError) {
+    return new EmbedBuilder()
+      .setTitle('❌ Error')
+      .setDescription(error.message)
+      .setColor(EMBED_COLORS.ERROR)
+      .setFooter({ text: `Código: ${error.code}` });
   }
 
   // Error genérico

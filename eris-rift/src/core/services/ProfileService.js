@@ -1,11 +1,20 @@
 import { RiotApiClient } from '../../integrations/riot/RiotApiClient.js';
 import { CacheManager } from '../../integrations/cache/CacheManager.js';
 import { getRegionalUrl, getPlatformUrl } from '../../shared/config/regions.js';
-import { PlayerNotFoundError } from '../../shared/errors/index.js';
+import { PlayerNotFoundError, ErisError } from '../../shared/errors/index.js';
 import { logger } from '../../shared/logger.js';
 
 /**
  * Servicio de Perfil - Obtiene datos completos de un jugador
+ * 
+ * Flujo de datos:
+ * 1. account-v1: gameName#tagLine → { puuid, gameName, tagLine }
+ * 2. summoner-v4: puuid → { id, summonerLevel, profileIconId }
+ * 3. league-v4: summonerId → [{ tier, rank, lp, wins, losses }]
+ * 4. champion-mastery-v4: puuid → [{ championId, level, points }]
+ * 
+ * Formato de entrada esperado: "NombreJugador#TAG"
+ * Ejemplo: "Faker#KR1", "MiNombre#LAS"
  */
 export class ProfileService {
   constructor() {
@@ -23,27 +32,80 @@ export class ProfileService {
 
   /**
    * Obtener perfil completo de un jugador
+   * @param {string} gameName - Nombre del jugador (parte antes del #)
+   * @param {string} tagLine - Tag del jugador (parte después del #)
+   * @param {string} region - Región (LAS, NA, EUW, etc.)
    */
   async getProfile(gameName, tagLine, region) {
     await this.ensureCacheInitialized();
 
-    // 1. Obtener PUUID (con caché de 24h)
+    logger.info(`[ProfileService] Iniciando búsqueda de perfil: ${gameName}#${tagLine} en ${region}`);
+
+    // ═══════════════════════════════════════════════════════════
+    // PASO 1: Obtener cuenta (Riot ID → PUUID)
+    // ═══════════════════════════════════════════════════════════
+    logger.debug(`[PASO 1/4] Obteniendo cuenta desde account-v1...`);
+    
     const account = await this.getAccount(gameName, tagLine, region);
+    
     if (!account) {
+      logger.warn(`[PASO 1/4] FALLIDO - Cuenta no encontrada: ${gameName}#${tagLine}`);
       throw new PlayerNotFoundError(`${gameName}#${tagLine}`, region);
     }
+    
+    if (!account.puuid) {
+      logger.error(`[PASO 1/4] ERROR - Cuenta sin PUUID: ${JSON.stringify(account)}`);
+      throw new ErisError('La API retornó una cuenta sin PUUID', 'INVALID_ACCOUNT_DATA');
+    }
+    
+    logger.info(`[PASO 1/4] OK - PUUID obtenido: ${account.puuid.substring(0, 20)}...`);
 
-    // 2. Obtener datos de summoner (con caché de 1h)
+    // ═══════════════════════════════════════════════════════════
+    // PASO 2: Obtener datos de summoner (PUUID → SummonerID + datos)
+    // ═══════════════════════════════════════════════════════════
+    logger.debug(`[PASO 2/4] Obteniendo summoner desde summoner-v4...`);
+    
     const summoner = await this.getSummoner(account.puuid, region);
+    
+    if (!summoner) {
+      logger.error(`[PASO 2/4] FALLIDO - Summoner no encontrado para PUUID: ${account.puuid}`);
+      throw new ErisError(
+        `No se encontró el summoner para ${gameName}#${tagLine}. El jugador puede no tener cuenta de LoL en ${region}.`,
+        'SUMMONER_NOT_FOUND'
+      );
+    }
+    
+    if (!summoner.id) {
+      logger.error(`[PASO 2/4] ERROR - Summoner sin ID: ${JSON.stringify(summoner)}`);
+      throw new ErisError('La API retornó un summoner sin ID', 'INVALID_SUMMONER_DATA');
+    }
+    
+    logger.info(`[PASO 2/4] OK - SummonerID: ${summoner.id}, Nivel: ${summoner.summonerLevel}`);
 
-    // 3. Obtener rangos (con caché de 10min)
+    // ═══════════════════════════════════════════════════════════
+    // PASO 3: Obtener rangos (SummonerID → Ranks)
+    // ═══════════════════════════════════════════════════════════
+    logger.debug(`[PASO 3/4] Obteniendo rangos desde league-v4...`);
+    
     const ranks = await this.getRanks(summoner.id, region);
+    
+    logger.info(`[PASO 3/4] OK - ${ranks.length} entradas de ranked encontradas`);
 
-    // 4. Obtener maestrías (con caché de 1h)
+    // ═══════════════════════════════════════════════════════════
+    // PASO 4: Obtener maestrías (PUUID → Top Champions)
+    // ═══════════════════════════════════════════════════════════
+    logger.debug(`[PASO 4/4] Obteniendo maestrías desde champion-mastery-v4...`);
+    
     const masteries = await this.getMasteries(account.puuid, region);
+    
+    logger.info(`[PASO 4/4] OK - ${masteries.length} maestrías encontradas`);
 
-    // 5. Obtener versión de Data Dragon para URLs
+    // ═══════════════════════════════════════════════════════════
+    // PASO FINAL: Construir respuesta
+    // ═══════════════════════════════════════════════════════════
     const version = await this.getLatestVersion();
+    
+    logger.info(`[ProfileService] Perfil completo obtenido para ${account.gameName}#${account.tagLine}`);
 
     return {
       gameName: account.gameName,
@@ -60,7 +122,8 @@ export class ProfileService {
   }
 
   /**
-   * Obtener cuenta por Riot ID
+   * Obtener cuenta por Riot ID (account-v1)
+   * @returns {{ puuid: string, gameName: string, tagLine: string } | null}
    */
   async getAccount(gameName, tagLine, region) {
     const cacheKey = `account:${gameName.toLowerCase()}:${tagLine.toLowerCase()}`;
@@ -68,7 +131,7 @@ export class ProfileService {
     // Intentar caché
     const cached = await this.cache.get(cacheKey);
     if (cached) {
-      logger.debug(`Cache HIT: ${cacheKey}`);
+      logger.debug(`[getAccount] Cache HIT: ${cacheKey}`);
       return cached;
     }
 
@@ -76,12 +139,16 @@ export class ProfileService {
     const regionalUrl = getRegionalUrl(region);
     const url = `${regionalUrl}/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(gameName)}/${encodeURIComponent(tagLine)}`;
     
-    logger.debug(`Buscando cuenta: ${gameName}#${tagLine}`);
+    logger.debug(`[getAccount] Llamando API: ${url}`);
+    
     const data = await this.apiClient.request(url, 1);
 
     if (!data) {
+      logger.debug(`[getAccount] API retornó null (404)`);
       return null;
     }
+
+    logger.debug(`[getAccount] Respuesta API: puuid=${data.puuid?.substring(0, 20)}..., gameName=${data.gameName}, tagLine=${data.tagLine}`);
 
     // Guardar en caché (24h)
     await this.cache.set(cacheKey, data, 86400);
@@ -90,78 +157,117 @@ export class ProfileService {
   }
 
   /**
-   * Obtener summoner por PUUID
+   * Obtener summoner por PUUID (summoner-v4)
+   * @returns {{ id: string, summonerLevel: number, profileIconId: number } | null}
    */
   async getSummoner(puuid, region) {
+    if (!puuid) {
+      logger.error(`[getSummoner] ERROR: puuid es ${puuid}`);
+      return null;
+    }
+
     const cacheKey = `summoner:${puuid}`;
     
     const cached = await this.cache.get(cacheKey);
     if (cached) {
-      logger.debug(`Cache HIT: ${cacheKey}`);
+      logger.debug(`[getSummoner] Cache HIT: ${cacheKey}`);
       return cached;
     }
 
     const platformUrl = getPlatformUrl(region);
     const url = `${platformUrl}/lol/summoner/v4/summoners/by-puuid/${puuid}`;
     
+    logger.debug(`[getSummoner] Llamando API: ${url}`);
+    
     const data = await this.apiClient.request(url);
 
-    if (data) {
-      // Guardar en caché (1h)
-      await this.cache.set(cacheKey, data, 3600);
+    if (!data) {
+      logger.debug(`[getSummoner] API retornó null (404)`);
+      return null;
     }
+
+    logger.debug(`[getSummoner] Respuesta API: id=${data.id}, level=${data.summonerLevel}, icon=${data.profileIconId}`);
+
+    // Guardar en caché (1h)
+    await this.cache.set(cacheKey, data, 3600);
 
     return data;
   }
 
   /**
-   * Obtener rangos por Summoner ID
+   * Obtener rangos por Summoner ID (league-v4)
+   * @returns {Array<{ queueType, tier, rank, leaguePoints, wins, losses }>}
    */
   async getRanks(summonerId, region) {
+    if (!summonerId) {
+      logger.error(`[getRanks] ERROR: summonerId es ${summonerId}`);
+      return [];
+    }
+
     const cacheKey = `ranks:${summonerId}`;
     
     const cached = await this.cache.get(cacheKey);
     if (cached) {
-      logger.debug(`Cache HIT: ${cacheKey}`);
+      logger.debug(`[getRanks] Cache HIT: ${cacheKey}`);
       return cached;
     }
 
     const platformUrl = getPlatformUrl(region);
     const url = `${platformUrl}/lol/league/v4/entries/by-summoner/${summonerId}`;
     
+    logger.debug(`[getRanks] Llamando API: ${url}`);
+    
     const data = await this.apiClient.request(url);
 
-    if (data) {
-      // Guardar en caché (10min)
-      await this.cache.set(cacheKey, data, 600);
+    if (!data) {
+      logger.debug(`[getRanks] API retornó null, retornando array vacío`);
+      return [];
     }
 
-    return data || [];
+    logger.debug(`[getRanks] Respuesta API: ${data.length} entradas`);
+
+    // Guardar en caché (10min)
+    await this.cache.set(cacheKey, data, 600);
+
+    return data;
   }
 
   /**
-   * Obtener maestrías por PUUID
+   * Obtener maestrías por PUUID (champion-mastery-v4)
+   * @returns {Array<{ championId, championLevel, championPoints }>}
    */
   async getMasteries(puuid, region) {
+    if (!puuid) {
+      logger.error(`[getMasteries] ERROR: puuid es ${puuid}`);
+      return [];
+    }
+
     const cacheKey = `masteries:${puuid}`;
     
     const cached = await this.cache.get(cacheKey);
     if (cached) {
-      logger.debug(`Cache HIT: ${cacheKey}`);
+      logger.debug(`[getMasteries] Cache HIT: ${cacheKey}`);
       return cached;
     }
 
     const platformUrl = getPlatformUrl(region);
     const url = `${platformUrl}/lol/champion-mastery/v4/champion-masteries/by-puuid/${puuid}/top?count=3`;
     
+    logger.debug(`[getMasteries] Llamando API: ${url}`);
+    
     const data = await this.apiClient.request(url);
 
-    if (data) {
-      // Guardar en caché (1h)
-      await this.cache.set(cacheKey, data, 3600);
+    if (!data) {
+      logger.debug(`[getMasteries] API retornó null, retornando array vacío`);
+      return [];
     }
 
-    return data || [];
+    logger.debug(`[getMasteries] Respuesta API: ${data.length} maestrías`);
+
+    // Guardar en caché (1h)
+    await this.cache.set(cacheKey, data, 3600);
+
+    return data;
   }
 
   /**
@@ -180,12 +286,14 @@ export class ProfileService {
       const versions = await response.json();
       const latest = versions[0];
       
+      logger.debug(`[getLatestVersion] Versión actual: ${latest}`);
+      
       // Guardar en caché (30min)
       await this.cache.set(cacheKey, latest, 1800);
       
       return latest;
     } catch (error) {
-      logger.warn('Error obteniendo versión de Data Dragon, usando default');
+      logger.warn('[getLatestVersion] Error obteniendo versión, usando default 14.24.1');
       return '14.24.1';
     }
   }
@@ -212,12 +320,14 @@ export class ProfileService {
         champMap[champ.key] = name;
       }
       
-      // Guardar en caché (infinito hasta nuevo parche)
+      logger.debug(`[getChampionsData] ${Object.keys(champMap).length} campeones cargados`);
+      
+      // Guardar en caché (7 días)
       await this.cache.set(cacheKey, champMap, 86400 * 7);
       
       return champMap;
     } catch (error) {
-      logger.warn('Error obteniendo datos de campeones');
+      logger.warn('[getChampionsData] Error obteniendo datos de campeones');
       return {};
     }
   }
@@ -230,6 +340,10 @@ export class ProfileService {
       soloq: null,
       flex: null
     };
+
+    if (!Array.isArray(ranks)) {
+      return result;
+    }
 
     for (const entry of ranks) {
       const formatted = {
@@ -257,6 +371,10 @@ export class ProfileService {
    * Formatear maestrías con nombres de campeones
    */
   async formatMasteries(masteries, version) {
+    if (!Array.isArray(masteries) || masteries.length === 0) {
+      return [];
+    }
+
     const champData = await this.getChampionsData(version);
     
     return masteries.map(m => ({

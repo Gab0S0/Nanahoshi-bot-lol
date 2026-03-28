@@ -1,12 +1,19 @@
 import { RiotApiClient } from '../../integrations/riot/RiotApiClient.js';
 import { CacheManager } from '../../integrations/cache/CacheManager.js';
 import { getRegionalUrl } from '../../shared/config/regions.js';
-import { PlayerNotFoundError } from '../../shared/errors/index.js';
+import { PlayerNotFoundError, ErisError } from '../../shared/errors/index.js';
 import { logger } from '../../shared/logger.js';
 import { ProfileService } from './ProfileService.js';
 
 /**
  * Servicio de Historial - Obtiene partidas de un jugador
+ * 
+ * Flujo de datos:
+ * 1. account-v1: gameName#tagLine → { puuid }
+ * 2. match-v5/ids: puuid → ["LA2_123", "LA2_456", ...]
+ * 3. match-v5/{id}: matchId → { info: { participants, duration, ... } }
+ * 
+ * Formato de entrada esperado: "NombreJugador#TAG"
  */
 export class HistoryService {
   constructor() {
@@ -25,82 +32,152 @@ export class HistoryService {
 
   /**
    * Obtener historial de partidas
+   * @param {string} gameName - Nombre del jugador
+   * @param {string} tagLine - Tag del jugador
+   * @param {string} region - Región
+   * @param {number} count - Cantidad de partidas (1-10)
    */
   async getHistory(gameName, tagLine, region, count = 5) {
     await this.ensureCacheInitialized();
 
-    // 1. Obtener PUUID
+    logger.info(`[HistoryService] Iniciando búsqueda de historial: ${gameName}#${tagLine} en ${region} (${count} partidas)`);
+
+    // ═══════════════════════════════════════════════════════════
+    // PASO 1: Obtener cuenta (Riot ID → PUUID)
+    // ═══════════════════════════════════════════════════════════
+    logger.debug(`[PASO 1/3] Obteniendo cuenta desde account-v1...`);
+    
     const account = await this.profileService.getAccount(gameName, tagLine, region);
+    
     if (!account) {
+      logger.warn(`[PASO 1/3] FALLIDO - Cuenta no encontrada: ${gameName}#${tagLine}`);
       throw new PlayerNotFoundError(`${gameName}#${tagLine}`, region);
     }
+    
+    if (!account.puuid) {
+      logger.error(`[PASO 1/3] ERROR - Cuenta sin PUUID`);
+      throw new ErisError('La API retornó una cuenta sin PUUID', 'INVALID_ACCOUNT_DATA');
+    }
+    
+    logger.info(`[PASO 1/3] OK - PUUID: ${account.puuid.substring(0, 20)}...`);
 
-    // 2. Obtener lista de match IDs (caché 5min)
+    // ═══════════════════════════════════════════════════════════
+    // PASO 2: Obtener lista de Match IDs
+    // ═══════════════════════════════════════════════════════════
+    logger.debug(`[PASO 2/3] Obteniendo match IDs desde match-v5...`);
+    
     const matchIds = await this.getMatchIds(account.puuid, region, count);
+    
+    if (!matchIds || matchIds.length === 0) {
+      logger.info(`[PASO 2/3] Sin partidas encontradas para ${gameName}#${tagLine}`);
+      return {
+        gameName: account.gameName,
+        tagLine: account.tagLine,
+        puuid: account.puuid,
+        region,
+        matches: [],
+        version: await this.profileService.getLatestVersion()
+      };
+    }
+    
+    logger.info(`[PASO 2/3] OK - ${matchIds.length} match IDs encontrados`);
 
-    // 3. Obtener detalles de cada partida
-    const matches = await Promise.all(
-      matchIds.map(id => this.getMatchDetails(id, region, account.puuid))
-    );
+    // ═══════════════════════════════════════════════════════════
+    // PASO 3: Obtener detalles de cada partida
+    // ═══════════════════════════════════════════════════════════
+    logger.debug(`[PASO 3/3] Obteniendo detalles de ${matchIds.length} partidas...`);
+    
+    const matchPromises = matchIds.map(id => this.getMatchDetails(id, region, account.puuid));
+    const matches = await Promise.all(matchPromises);
+    
+    // Filtrar partidas que fallaron
+    const validMatches = matches.filter(m => m !== null);
+    
+    logger.info(`[PASO 3/3] OK - ${validMatches.length}/${matchIds.length} partidas obtenidas`);
 
-    // 4. Obtener versión y datos de campeones
+    // ═══════════════════════════════════════════════════════════
+    // PASO FINAL: Construir respuesta
+    // ═══════════════════════════════════════════════════════════
     const version = await this.profileService.getLatestVersion();
+
+    logger.info(`[HistoryService] Historial completo obtenido para ${account.gameName}#${account.tagLine}`);
 
     return {
       gameName: account.gameName,
       tagLine: account.tagLine,
       puuid: account.puuid,
       region,
-      matches: matches.filter(m => m !== null),
+      matches: validMatches,
       version
     };
   }
 
   /**
-   * Obtener lista de Match IDs
+   * Obtener lista de Match IDs (match-v5)
+   * @returns {string[]} Array de match IDs
    */
   async getMatchIds(puuid, region, count) {
+    if (!puuid) {
+      logger.error(`[getMatchIds] ERROR: puuid es ${puuid}`);
+      return [];
+    }
+
     const cacheKey = `matchlist:${puuid}:${count}`;
     
     const cached = await this.cache.get(cacheKey);
     if (cached) {
-      logger.debug(`Cache HIT: ${cacheKey}`);
+      logger.debug(`[getMatchIds] Cache HIT: ${cacheKey}`);
       return cached;
     }
 
     const regionalUrl = getRegionalUrl(region);
     const url = `${regionalUrl}/lol/match/v5/matches/by-puuid/${puuid}/ids?start=0&count=${count}`;
     
-    logger.debug(`Buscando partidas de ${puuid}`);
+    logger.debug(`[getMatchIds] Llamando API: ${url}`);
+    
     const data = await this.apiClient.request(url);
 
-    if (data && data.length > 0) {
-      // Guardar en caché (5min)
-      await this.cache.set(cacheKey, data, 300);
+    if (!data || !Array.isArray(data)) {
+      logger.debug(`[getMatchIds] API retornó null o no es array`);
+      return [];
     }
 
-    return data || [];
+    logger.debug(`[getMatchIds] Respuesta API: ${data.length} match IDs`);
+
+    // Guardar en caché (5min)
+    await this.cache.set(cacheKey, data, 300);
+
+    return data;
   }
 
   /**
-   * Obtener detalles de una partida
+   * Obtener detalles de una partida (match-v5)
+   * @returns {Object | null} Datos formateados de la partida
    */
   async getMatchDetails(matchId, region, puuid) {
+    if (!matchId) {
+      logger.error(`[getMatchDetails] ERROR: matchId es ${matchId}`);
+      return null;
+    }
+
     const cacheKey = `match:${matchId}`;
     
-    // Las partidas son inmutables, caché permanente
+    // Las partidas son inmutables, caché largo
     const cached = await this.cache.get(cacheKey);
     if (cached) {
-      logger.debug(`Cache HIT: ${cacheKey}`);
+      logger.debug(`[getMatchDetails] Cache HIT: ${cacheKey}`);
       return this.formatMatch(cached, puuid);
     }
 
     const regionalUrl = getRegionalUrl(region);
     const url = `${regionalUrl}/lol/match/v5/matches/${matchId}`;
     
+    logger.debug(`[getMatchDetails] Llamando API: ${url}`);
+    
     const data = await this.apiClient.request(url);
 
     if (!data) {
+      logger.debug(`[getMatchDetails] API retornó null para ${matchId}`);
       return null;
     }
 
@@ -111,14 +188,20 @@ export class HistoryService {
   }
 
   /**
-   * Formatear partida para respuesta
+   * Formatear datos de partida para respuesta
    */
   formatMatch(matchData, puuid) {
+    if (!matchData || !matchData.info) {
+      logger.warn(`[formatMatch] matchData inválido`);
+      return null;
+    }
+
     const info = matchData.info;
     
     // Encontrar al jugador en la partida
-    const participant = info.participants.find(p => p.puuid === puuid);
+    const participant = info.participants?.find(p => p.puuid === puuid);
     if (!participant) {
+      logger.warn(`[formatMatch] Jugador no encontrado en partida ${matchData.metadata?.matchId}`);
       return null;
     }
 
@@ -127,41 +210,40 @@ export class HistoryService {
     const timeAgo = this.formatTimeAgo(gameEndTime);
 
     // Calcular CS total
-    const cs = participant.totalMinionsKilled + (participant.neutralMinionsKilled || 0);
-    const durationMinutes = info.gameDuration / 60;
+    const cs = (participant.totalMinionsKilled || 0) + (participant.neutralMinionsKilled || 0);
+    const durationMinutes = Math.max(info.gameDuration / 60, 1);
 
     return {
-      matchId: matchData.metadata.matchId,
-      championName: participant.championName,
+      matchId: matchData.metadata?.matchId || 'Unknown',
+      championName: participant.championName || 'Unknown',
       championId: participant.championId,
-      win: participant.win,
-      kills: participant.kills,
-      deaths: participant.deaths,
-      assists: participant.assists,
+      win: participant.win || false,
+      kills: participant.kills || 0,
+      deaths: participant.deaths || 0,
+      assists: participant.assists || 0,
       kda: ((participant.kills + participant.assists) / Math.max(participant.deaths, 1)).toFixed(2),
       cs: cs,
       csPerMin: (cs / durationMinutes).toFixed(1),
-      visionScore: participant.visionScore,
-      damage: participant.totalDamageDealtToChampions,
-      gold: participant.goldEarned,
+      visionScore: participant.visionScore || 0,
+      damage: participant.totalDamageDealtToChampions || 0,
+      gold: participant.goldEarned || 0,
       duration: Math.round(durationMinutes),
       queueId: info.queueId,
       queueName: this.getQueueName(info.queueId),
       gameMode: info.gameMode,
       timeAgo,
-      // Datos adicionales
       items: [
         participant.item0, participant.item1, participant.item2,
         participant.item3, participant.item4, participant.item5, participant.item6
       ].filter(i => i > 0),
       summoner1: participant.summoner1Id,
       summoner2: participant.summoner2Id,
-      teamPosition: participant.teamPosition || participant.individualPosition || 'N/A'
+      teamPosition: participant.teamPosition || participant.individualPosition || ''
     };
   }
 
   /**
-   * Formatear tiempo transcurrido
+   * Formatear tiempo transcurrido en español
    */
   formatTimeAgo(timestamp) {
     const now = Date.now();
@@ -184,7 +266,7 @@ export class HistoryService {
   }
 
   /**
-   * Obtener nombre de cola
+   * Obtener nombre de cola en español
    */
   getQueueName(queueId) {
     const queues = {
@@ -200,9 +282,9 @@ export class HistoryService {
       490: 'Normal Quickplay',
       700: 'Clash',
       720: 'ARAM Clash',
-      830: 'Co-op vs AI (Intro)',
-      840: 'Co-op vs AI (Beginner)',
-      850: 'Co-op vs AI (Intermediate)',
+      830: 'Co-op vs IA (Intro)',
+      840: 'Co-op vs IA (Beginner)',
+      850: 'Co-op vs IA (Intermediate)',
     };
     return queues[queueId] || `Cola ${queueId}`;
   }
