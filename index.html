@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Nanahoshi es un bot de Discord independiente para la comunidad competitiva de League of Legends: perfiles, clasificación y progreso.">
+<title>Nanahoshi | Tu próxima mejor partida</title>
+<link rel="stylesheet" href="nanahoshi-site.css">
+<script defer src="nanahoshi-demo.js"></script>
+</head>
+<body>
+<header class="nav shell">
+  <a class="brand" href="./" aria-label="Nanahoshi inicio"><span class="brand-mark" aria-hidden="true">✦</span><span>NANAHOSHI<span class="brand-sub"> &nbsp; / &nbsp; ISEKAI</span></span></a>
+  <nav aria-label="Navegación"><a href="#experiencia">Experiencia</a><a href="#demo">Demo</a><a href="#review">For Riot</a></nav>
+  <a class="button ghost" href="#demo">Probar demo <span>↗</span></a>
+</header>
+<main>
+<section class="hero shell">
+<div class="hero-copy">
+ <span class="eyebrow"><span class="status-dot"></span> EN DESARROLLO · DISCORD BOT</span>
+ <h1>Tu próxima<br>mejor <span>partida.</span></h1>
+ <p>Nanahoshi convierte cada ranked en progreso. Una comunidad con perfiles, clasificación real, compañeros compatibles y ayuda postpartida, sin salir de Discord.</p>
+ <div class="actions"><a class="button primary" href="#demo">Explorar Nanahoshi <span>→</span></a><a class="button text-button" href="#experiencia">Cómo funciona ↓</a></div>
+ <div class="hero-note"><span>✧</span> Construido para LAS. Diseñado para disfrutar la competencia.</div>
+</div>
+<div class="hero-art" aria-hidden="true">
+ <svg viewBox="0 0 440 400" role="presentation" focusable="false"><defs><radialGradient id="g"><stop stop-color="#c6b2ff" stop-opacity=".7"/><stop offset="1" stop-color="#6448a8" stop-opacity="0"/></radialGradient><linearGradient id="l"><stop stop-color="#e8dfff"/><stop offset="1" stop-color="#9269f9"/></linearGradient></defs><circle cx="225" cy="195" r="180" fill="url(#g)"/><g fill="none" stroke="#ab8eec" opacity=".45"><circle cx="220" cy="200" r="151" stroke-dasharray="5 12"/><circle cx="220" cy="200" r="119"/><ellipse cx="220" cy="200" rx="212" ry="75" transform="rotate(-32 220 200)"/><ellipse cx="220" cy="200" rx="185" ry="49" transform="rotate(29 220 200)"/></g><path d="M220 42 243 174 380 200 243 224 220 357 197 224 60 200 197 174Z" fill="url(#l)"/><path d="M220 80 232 183 325 200 232 215 220 319 208 215 115 200 208 183Z" fill="#301c5b" opacity=".72"/><circle cx="220" cy="200" r="17" fill="#f9f5ff"/><g fill="#ded0ff"><circle cx="102" cy="85" r="3"/><circle cx="327" cy="88" r="3"/><circle cx="335" cy="295" r="4"/><circle cx="71" cy="278" r="2"/><circle cx="180" cy="33" r="2"/></g></svg>
+ <div class="orb-card orb1"><span>▲</span><strong>Progreso semanal</strong><small>Competí contra tu versión anterior.</small></div>
+ <div class="orb-card orb2"><span>✦</span><strong>Coach postpartida</strong><small>Una mejora a la vez.</small></div>
+</div>
+</section>
+<section class="section shell" id="experiencia">
+ <div class="section-title"><span class="eyebrow">01 / EXPERIENCIA</span><h2>Menos ruido. Más juego.</h2><p>Un único punto de entrada en Discord, con opciones que tienen sentido para una comunidad activa.</p></div>
+ <div class="feature-grid">
+  <article><span class="feature-icon">◎</span><h3>Tu identidad</h3><p>Registrá tu Riot ID, región, posición y campeón principal. Podés modificar o eliminar tu registro en cualquier momento.</p><code>/nanahoshi vincular</code></article>
+  <article><span class="feature-icon">♜</span><h3>Clasificación competitiva</h3><p>Ranking de SoloQ por rango y LP, comparación dentro de cada elo y reconocimiento del progreso semanal.</p><code>/nanahoshi ranking</code></article>
+  <article><span class="feature-icon">◇</span><h3>Encontrá tu equipo</h3><p>Mostrate disponible para dúo, flex o ARAM. Filtrá por posición, modo y región. Sin mensajes no solicitados.</p><code>/nanahoshi buscar</code></article>
+  <article><span class="feature-icon">✧</span><h3>Aprendé de la partida</h3><p>Análisis postpartida con KDA, CS/min, muertes tempranas y comparación de farmeo cuando el timeline lo permite.</p><code>/nanahoshi coach</code></article>
+ </div>
+</section>
+<section class="section shell" id="demo">
+ <div class="section-title"><span class="eyebrow">02 / PRODUCT DEMO</span><h2>Así se siente Nanahoshi.</h2><p>Prototipo interactivo para revisión. Todos los nombres y estadísticas de esta demostración son ficticios; no utiliza credenciales ni consulta Riot.</p></div>
+ <div class="demo-frame">
+  <aside class="mock-sidebar"><div class="server-icon">N</div><strong>ISEKAI</strong><small>COMUNIDAD COMPETITIVA</small><div class="side-divider"></div><p>CANAL DE NANAHOSHI</p><div class="active-channel"># &nbsp; competición</div><div class="mock-user"><span class="avatar">✦</span><div>Nanahoshi<small>BOT · DEMO</small></div></div></aside>
+  <div class="mock-content">
+   <div class="mock-top"><div><span class="eyebrow">✦ NANAHOSHI / PANEL</span><h3 id="demo-title">Clasificación del servidor</h3></div><span class="demo-badge">DATOS SIMULADOS</span></div>
+   <div class="tabs" role="tablist" aria-label="Demo de funciones">
+    <button class="tab is-active" type="button" role="tab" aria-selected="true" data-tab="ranking" id="t-ranking" aria-controls="demo-view">Ranking</button>
+    <button class="tab" type="button" role="tab" aria-selected="false" data-tab="weekly" id="t-weekly" aria-controls="demo-view">Semana</button>
+    <button class="tab" type="button" role="tab" aria-selected="false" data-tab="profile" id="t-profile" aria-controls="demo-view">Mi perfil</button>
+    <button class="tab" type="button" role="tab" aria-selected="false" data-tab="coach" id="t-coach" aria-controls="demo-view">Coach</button>
+    <button class="tab" type="button" role="tab" aria-selected="false" data-tab="team" id="t-team" aria-controls="demo-view">Buscar dúo</button>
+   </div>
+   <div id="demo-view" role="tabpanel" aria-labelledby="t-ranking" tabindex="0"></div>
+   <div class="mock-footer"><span>✦</span> Nanahoshi · Demo del flujo de Discord <strong>Datos ficticios</strong></div>
+  </div>
+ </div>
+</section>
+<section class="section shell review" id="review" lang="en">
+ <div><span class="eyebrow">03 / RIOT DEVELOPER REVIEW</span><h2>Built for fair play.</h2><p>Nanahoshi is a Discord-based community tool, independent from Riot Games. It helps players discover teammates, track voluntarily registered rankings, and reflect after finished public ranked matches.</p>
+ <div class="review-links"><a href="privacy.html">Privacy policy ↗</a><a href="terms.html">Terms of use ↗</a><a href="https://github.com/Gab0S0/Nanahoshi-bot-lol">Source repository ↗</a></div></div>
+ <dl><div><dt>Product</dt><dd>Nanahoshi Discord Bot · App ID 830797</dd></div><div><dt>Riot APIs</dt><dd>Account-v1, Summoner-v4, League-v4 by PUUID, Champion Mastery-v4, Match-v5 and Data Dragon.</dd></div><div><dt>Data &amp; safety</dt><dd>Opt-in profiles; no credentials collected from players; only public completed ranked games. No in-game opponent tracking or hidden information.</dd></div><div><dt>Current status</dt><dd>Prototype tested locally. Production API review pending. Live integration and cosmetic role sync remain gated.</dd></div></dl>
+</section>
+</main>
+<footer class="shell footer"><div><strong>✦ NANAHOSHI</strong><p>Nanahoshi is not endorsed by Riot Games and does not reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games and all associated properties are trademarks or registered trademarks of Riot Games, Inc.</p></div><div><a href="privacy.html">Privacidad / Privacy</a><a href="terms.html">Términos / Terms</a><a href="https://github.com/Gab0S0/Nanahoshi-bot-lol/issues">Soporte / Support</a></div></footer>
+</body></html>
